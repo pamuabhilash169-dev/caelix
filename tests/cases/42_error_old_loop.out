@@ -1,0 +1,3 @@
+Syntax error [42_error_old_loop.clx:1:1]: 'loop' does not start a block ('loop' was renamed to 'forever') (blocks start with if, elif, else, while, for, repeat, forever, function, class, try, catch)
+    1 | loop
+      | ^

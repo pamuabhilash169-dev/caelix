@@ -1,0 +1,2 @@
+Age: Runtime error [34_ask_int_error.clx:1]: ask (int): "forty" is not a whole number (for example 42 or -7)
+    1 | age = ask (int) "Age: "

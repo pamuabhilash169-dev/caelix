@@ -1,0 +1,33 @@
+// lexer.clx: print the tokens of a Caelix file, in exactly the format of `caelix --tokens file.clx`.
+//
+// The lexer itself is the module lex.clx (a port of src/lexer.c, written in Caelix). Step 1 of self-hosting:
+//
+//     caelix compiler/lexer.clx program.clx          # this lexer
+//     caelix --tokens program.clx                    # the C lexer: the output must be identical
+//
+// A lexical error is reported like the C lexer reports it (message, source line, caret) and exits with status 65.
+use lex
+use files
+use system
+
+args = system.args()
+if length(args) < 1
+  say "usage: caelix compiler/lexer.clx <file.clx>"
+  system.exit(64)
+path = args[0]
+src = files.read(path)
+toks = []
+try
+  toks = lex.tokenize(path, src, 1, true)
+catch err
+  lex.report_error(path, src, err)
+for t in toks
+  kind = t[0]
+  text = "{t[1]}:{t[2]} {kind}"
+  if kind == "T_INT"
+    text += " {t[4]}"
+  elif kind == "T_FLOAT"
+    text += " " + t[3]
+  elif kind == "T_IDENT" or kind == "T_STRING"
+    text += " " + lex.quote_text(t[3])
+  say text

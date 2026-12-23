@@ -1,0 +1,2 @@
+player = {health: 1}
+display player.helth

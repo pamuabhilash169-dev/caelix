@@ -1,0 +1,74 @@
+use core
+use files
+use system
+
+// bitwise operators and precedence (| lowest, then ^, &, shifts, then + -; all above comparisons)
+display 12 & 10, 12 | 3, 12 ^ 10, 1 << 10, -16 >> 2, ~5, ~0
+display 1 | 2 ^ 3 & 4 << 1, 1 + 1 << 2, 6 & 3 == 2
+display 1 << 63, (1 << 63) >> 63, 255 & ~15
+h = 5381
+for ch in core.bytes("hash me")
+  h = core.wadd(core.wmul(h, 33), ch)
+display h, h & 0xFFFFFFFF, 0b1010, 0xff
+try
+  display 1.5 & 2
+catch e
+  display e
+try
+  display 1 << 64
+catch e
+  display e
+try
+  display ~"x"
+catch e
+  display e
+
+// bytes
+b = core.bytes("Aé")
+display b, length(b), core.from_bytes([72, 105])
+try
+  core.from_bytes([65, 0])
+catch e
+  display e
+files.write_bytes("caelix_test.bin", [0, 255, 10, 13, 0, 7])
+back = files.read_bytes("caelix_test.bin")
+display back, length(back)
+try
+  files.write_bytes("caelix_test.bin", [256])
+catch e
+  display e
+
+// system.run and set_depth
+r = system.run("echo hello; exit 3")
+display r["code"], r["output"]
+function deep(n)
+  if n == 0
+    give 0
+  give 1 + deep(n - 1)
+try
+  deep(5000)
+catch e
+  display e
+system.set_depth(8000)
+display deep(6000)
+try
+  system.set_depth(5)
+catch e
+  display "bad depth rejected"
+
+// hashed maps (more than 8 entries): lookups, overwrite, removal, order
+m = {}
+for i in 1, 300
+  m["key{i}"] = i
+display length(m), m["key1"], m["key150"], m["key300"], "key301" in m
+m["key150"] = -1
+remove(m, "key2")
+remove(m, "key299")
+display length(m), m["key150"], "key2" in m, "key299" in m, m["key300"], m["key3"]
+m["key2"] = 22
+ks = keys(m)
+display ks[0], ks[length(ks) - 1], length(ks)
+total = 0
+for k in m
+  total += m[k]
+display total

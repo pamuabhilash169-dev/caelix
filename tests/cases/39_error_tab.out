@@ -1,0 +1,3 @@
+Syntax error [39_error_tab.clx:2:1]: tabs are not allowed in indentation; use 2 spaces per level
+    2 | 	display "a tab"
+      | ^

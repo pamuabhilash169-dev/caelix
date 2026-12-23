@@ -1,0 +1,38 @@
+for i in 1, 3
+  display i
+for i in 0, 10, 5
+  display i
+for i in 3, 1, -1
+  display i
+for i in 5, 1
+  display "never"
+for name in ["Alex", "John"]
+  display name
+for x in 1, 2
+  for y in 1, 2
+    display x, y
+x = 1
+while x <= 2
+  for y in 1, 2
+    display x, y
+  x += 1
+repeat 2 times
+  display "Hello"
+n = 0
+forever
+  n += 1
+  if n == 2
+    skip
+  if n == 4
+    stop
+  display "n =", n
+for i in 1, 100
+  if i == 3
+    skip
+  if i == 5
+    stop
+  display i
+health = 30
+while health > 0
+  health -= 10
+display health

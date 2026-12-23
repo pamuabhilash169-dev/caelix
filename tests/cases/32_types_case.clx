@@ -1,0 +1,25 @@
+a: Int = 65
+b: int = 66
+c: INT = 67
+s: Str = "x"
+t: str = "y"
+u: String = "z"
+f: float = 1.5
+g: Float = 2
+l: List = [1]
+m: map = {"k": 1}
+n: Null = null
+ok: BOOL = true
+display a, b, c, s, t, u, f, g, l, m, n, ok
+try
+  bad: int = "text"
+catch e
+  display e
+try
+  bad2: str = 5
+catch e
+  display e
+x = ask (Int) "n? "
+y = ask (STR) "s? "
+z = ask (Float) "f? "
+display x + 1, y, z

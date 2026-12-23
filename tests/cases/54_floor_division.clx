@@ -1,0 +1,37 @@
+// $ is floor division: it rounds toward negative infinity. // is still a comment.
+say 7 $ 2, -7 $ 2, 7 $ -2, -7 $ -2, 0 $ 5
+say 7.5 $ 2, -7.5 $ 2, 7 $ 2.0
+say 2 + 7 $ 2 * 3        // $ binds like * and /: 2 + ((7 $ 2) * 3)
+say 10 / 4, 10 $ 4, 10 % 4
+a = 100
+a $= 7
+say a
+a = -100
+a $= 7
+say a
+b = 9.5
+b $= 2
+say b
+say "cost $5 stays text", "{17 $ 5} in a string"
+say (-9223372036854775807 - 1) $ 1
+x = 17
+y = x++ $ 5
+say x, y
+list = [10, 20, 30]
+say list[5 $ 2]
+try
+  say 5 $ 0
+catch e
+  say e
+try
+  say 5.0 $ 0.0
+catch e
+  say e
+try
+  say (-9223372036854775807 - 1) $ -1
+catch e
+  say e
+try
+  say "a" $ 2
+catch e
+  say e

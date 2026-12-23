@@ -1,0 +1,117 @@
+// stop / skip / give crossing try, catch, nested loops and closures
+function find_first_even(items)
+  for x in items
+    try
+      if x % 2 == 0
+        give x
+    catch e
+      display "never"
+  give null
+
+display find_first_even([1, 3, 4, 6])
+display find_first_even([1, 3])
+
+total = 0
+for i in 1, 5
+  try
+    if i == 2
+      skip
+    if i == 4
+      stop
+    total += i
+  catch e
+    display "no"
+display "total", total
+
+function risky(n)
+  try
+    if n > 2
+      fail "too big: {n}"
+    give n * 10
+  catch e
+    give "caught " + e
+
+display risky(1), risky(5)
+
+// loops inside catch, skip/stop in them
+try
+  fail "boom"
+catch err
+  for j in 1, 6
+    if j == 2
+      skip
+    if j == 5
+      stop
+    display "catch loop", j, err
+
+// nested loops: stop only leaves the inner loop
+for a in 1, 3
+  for b in 1, 3
+    if b == 2
+      stop
+    display a, b
+
+// closures keep their scope
+function make_counter()
+  n = 0
+  function bump()
+    n += 1
+    give n
+  give bump
+
+c1 = make_counter()
+c2 = make_counter()
+display c1(), c1(), c2(), c1()
+
+// inheritance, super, typed fields, compound assignment on members and items
+class Animal
+  legs: Int = 4
+  tags = []
+  function init(name)
+    self.name = name
+  function describe()
+    give "{self.name} has {self.legs} legs"
+class Bird extends Animal
+  legs = 2
+  function init(name, song)
+    super.init(name)
+    self.song = song
+  function describe()
+    give super.describe() + " and sings " + self.song
+
+b = Bird("Tweety", "la")
+display b.describe()
+b.legs += 1
+b.tags = [1, 2]
+b.tags[0] += 41
+display b.legs, b.tags, is_a(b, Animal)
+
+m = {"a": 1, "b": 2}
+m["a"] *= 10
+for k in m
+  display k, m[k]
+for ch in "hey"
+  display ch
+repeat 2 times
+  display "rep"
+n = 0
+forever
+  n++
+  if n > 3
+    stop
+display n, "n={n}", 'q{n}'
+
+// errors raised in compiled code keep their messages
+try
+  display undefined_name
+catch e
+  display e
+try
+  display [1, 2][5]
+catch e
+  display e
+try
+  x: Int = "text"
+catch e
+  display e
+display length("abc"), uppercase("loud")

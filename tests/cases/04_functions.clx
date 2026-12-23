@@ -1,0 +1,27 @@
+function greet(name)
+  display "Hello " + name
+greet("ShadowHex")
+function add2(a, b)
+  give a + b
+result = add2(10, 20)
+display result
+function fact(n)
+  if n <= 1
+    give 1
+  give n * fact(n - 1)
+display fact(10)
+function counter()
+  c = 0
+  function inc()
+    c += 1
+    give c
+  give inc
+f = counter()
+f()
+display f()
+function find(list, target)
+  for item in list
+    if item == target
+      give "found"
+  give "missing"
+display find([1, 2, 3], 2), find([1], 9)

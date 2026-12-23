@@ -1,0 +1,97 @@
+// front.clx: the whole front end, shared by lowerer.clx and main.clx: parse a program, find the modules it uses
+// (`use name`), and lower everything to optimized (or raw) IR, as build_ir in src/compiler.c does.
+use parse
+use lex
+use lower
+use ir
+use iropt
+use files
+use system
+use core
+
+// the modules the C runtime provides itself: not bundled
+NATIVE = ["math", "files", "time", "http", "core", "date", "network", "database", "json", "system"]
+
+SCRIPT_DIR = "."
+MODS = []
+SEEN_NATIVE = []
+
+// the directory of the main file, as the C driver computes it
+function dir_of(path)
+  bytes = core.bytes(path)
+  last = -1
+  i = 0
+  for b in bytes
+    if b == 47
+      last = i
+    i += 1
+  if last < 0
+    give "."
+  give core.slice(path, 0, last)
+
+// the first existing file among the places `use name` looks (src/runtime_glue.c: vy_find_module_file)
+function find_module_file(name)
+  cands = ["{SCRIPT_DIR}/{name}.clx", "./{name}.clx", "{SCRIPT_DIR}/clx_modules/{name}/main.clx", "./clx_modules/{name}/main.clx", "{SCRIPT_DIR}/stdlib/{name}.clx", "./stdlib/{name}.clx"]
+  env = system.getenv("CAELIX_STDLIB")
+  if env != null
+    add(cands, "{env}/{name}.clx")
+  for p in cands
+    if files.exists(p)
+      give p
+  give null
+
+function request_module(name)
+  for m in MODS
+    if m["name"] == name
+      give null
+  if name in SEEN_NATIVE
+    give null
+  if length(MODS) >= 64 or length(SEEN_NATIVE) >= 64
+    give null
+  if name in NATIVE
+    add(SEEN_NATIVE, name)
+    give null
+  mod_path = find_module_file(name)
+  if mod_path == null
+    give null
+  mod_src = files.read(mod_path)
+  mod_prog = null
+  try
+    mod_prog = parse.parse_source(mod_path, mod_src)
+  catch err
+    if not lex.starts_with_e(err)      // a module with a syntax error is left to run time
+      fail err
+    give null
+  add(MODS, {"name": name, "path": mod_path, "src": mod_src, "prog": mod_prog})
+
+function collect_uses(n)
+  if n == null
+    give null
+  if n["kind"] == "N_USE" and n["name"] != null
+    request_module(n["name"])
+  collect_uses(n["a"])
+  collect_uses(n["b"])
+  collect_uses(n["c"])
+  collect_uses(n["d"])
+  for item in n["items"]
+    collect_uses(item)
+
+// the IR of the program at `path`; a syntax error is reported and exits with status 65
+function load_program(path, optimize)
+  SCRIPT_DIR = dir_of(path)
+  src = files.read(path)
+  tree = null
+  try
+    tree = parse.parse_source(path, src)
+  catch err
+    lex.report_error(path, src, err)
+  collect_uses(tree)
+  i = 0
+  while i < length(MODS)               // modules found while scanning are appended
+    collect_uses(MODS[i]["prog"])
+    i += 1
+  P = lower.lower_program(tree, path, MODS)
+  P["src"] = src
+  if optimize
+    iropt.optimize(P)
+  give P

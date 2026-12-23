@@ -1,0 +1,56 @@
+=== 1. Primes (sieve of Eratosthenes) ===
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59]
+count: 17
+
+=== 2. Quicksort (recursive) ===
+[1, 3, 7, 7, 19, 23, 42, 56, 88]
+["apple", "banana", "mango", "pear"]
+
+=== 3. Memoized Fibonacci (closure + map) ===
+fib(10) = 55
+fib(80) = 23416728348467685
+
+=== 4. Bank account (class, errors, history) ===
+caught: insufficient funds: balance 150, needed 500
+caught: deposit must be positive
+Pamu has 120
+  - open: 100
+  - deposit: 50
+  - withdraw: 30
+
+=== 5. Word frequency (strings + maps) ===
+the ###
+cat #
+and ##
+dog #
+bird #
+
+=== 6. Matrix multiplication (nested lists) ===
+[[19, 22], [43, 50]]
+
+=== 7. RPN calculator ===
+3 4 + 2 *       = 14
+10 2 8 * + 3 - = 23
+20 4 /          = 5.0
+bad expression: index -1 out of range (length 0)
+
+=== 8. Collatz (while + math) ===
+longest chain for n <= 30: n = 27 with 112 terms
+
+=== 9. Closures, loop, skip, stop ===
+counters: 6 10
+odd: 1
+odd: 3
+odd: 5
+odd: 7
+odd: 9
+
+=== 10. JSON round trip + report ===
+{"name":"Caelix","version":1.0,"tags":["fast","small"],"nested":{"ok":true,"none":null}}
+true small equal: true
+north ############ 32%
+south ####### 18%
+east ############### 39%
+west #### 11%
+
+done. total sales: 38, typed var: 0

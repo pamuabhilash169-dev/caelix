@@ -1,0 +1,27 @@
+// lowerer.clx: print the IR of a Caelix file, in exactly the format of `caelix build file.clx --emit-ir`.
+//
+// The resolver and the lowering are the module lower.clx (a port of src/lower.c, written in Caelix); the IR and its
+// text dump are ir.clx; the syntax tree comes from parse.clx. Step 3 of self-hosting:
+//
+//     caelix compiler/lowerer.clx program.clx             # this compiler front end
+//     caelix build program.clx --emit-ir                  # the C one: the output must be identical
+//
+// Like `caelix build`, it finds the modules the program uses (`use name`) and lowers them with it.
+// A syntax error is reported like the C compiler reports it and exits with status 65.
+use front
+use ir
+use system
+
+args = system.args()
+optimize = true
+path = null
+for arg in args
+  if arg == "--no-opt"
+    optimize = false
+  else
+    path = arg
+if path == null
+  say "usage: caelix compiler/lowerer.clx [--no-opt] <file.clx>"
+  system.exit(64)
+for line in ir.dump_program(front.load_program(path, optimize))
+  say line

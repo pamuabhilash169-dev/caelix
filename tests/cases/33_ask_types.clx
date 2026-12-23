@@ -1,0 +1,51 @@
+// default and explicit str
+name = ask "Name:/n/"
+nick = ask (str) "Nick:/n/"
+display type(name), name, type(nick), nick
+
+// int: whitespace is trimmed, signs are allowed
+a = ask (int) "Age:/n/"
+b = ask (int)
+display type(a), a + 1, type(b), b
+
+// float: integers and exponents are fine, the result is always a Float
+p1 = ask (float) "Price:/n/"
+p2 = ask (float)
+p3 = ask (float)
+display type(p1), p1, type(p2), p2, type(p3), p3
+
+// bool: true/false, yes/no, y/n, 1/0, on/off in any letter case
+flags = []
+for i in 1, 6
+  add flags, ask (bool)
+display flags
+
+// old styles still work: a prompt in parentheses, an expression prompt, no prompt
+x = ask ("Paren prompt/n/")
+y = ask (name + "?/n/")
+z = ask
+display x, y, z
+
+// conversion errors are catchable and name the bad text
+for i in 0, 11
+  try
+    if i < 4
+      ask (int)
+    elif i < 10
+      ask (float)
+    else
+      ask (bool)
+  catch e
+    display e
+
+// end of input: a typed ask is an error, a plain ask is null
+try
+  ask (int)
+catch e
+  display e
+try
+  ask (bool) "Really? "
+catch e
+  display e
+last = ask "more? "
+display type(last), last

@@ -1,0 +1,6 @@
+// CI: the installed wheel must be able to verify a real certificate
+use http
+r = http.get("https://pypi.org/simple/pip/")
+say r["status"]
+if r["status"] != 200
+  fail "unexpected status"

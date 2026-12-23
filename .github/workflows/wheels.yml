@@ -1,0 +1,85 @@
+# Builds the wheels so that `pip install caelix-lang` needs no C compiler. Publishing happens on a GitHub release
+# (set up "trusted publishing" for this repository on PyPI first).
+name: wheels
+on:
+  workflow_dispatch:
+  pull_request:
+  release:
+    types: [published]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]      # x86-64 and ARM64: tests both native backends
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: make
+      - run: sh tests/native_test.sh
+
+  wheels:                       # Linux, with OpenSSL built in
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: x86_64, ssl: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64, ssl: linux-aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pypa/cibuildwheel@v3.3.1
+        env:
+          CIBW_PLATFORM: linux
+          CIBW_ARCHS: ${{ matrix.arch }}
+          CIBW_BUILD: "cp313-*"              # the wheel is py3-none, so one Python build is enough
+          CIBW_SKIP: "*musllinux*"
+          CIBW_BEFORE_ALL: (yum install -y perl-IPC-Cmd perl-Data-Dumper || true) && sh {project}/tools/build_openssl.sh ${{ matrix.ssl }} /tmp/ssl
+          CIBW_ENVIRONMENT: CAELIX_OPENSSL=/tmp/ssl
+          CIBW_TEST_COMMAND: caelix {project}/tools/https_check.clx && caelix build {project}/tools/https_check.clx -o /tmp/check && /tmp/check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-linux-${{ matrix.arch }}
+          path: wheelhouse/*.whl
+
+  android:                      # built with the NDK directly: cibuildwheel has no 32-bit ARM
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [armeabi_v7a, arm64_v8a, x86_64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m pip install setuptools wheel
+      - run: ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME" sh tools/build_android_wheel.sh ${{ matrix.abi }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-android-${{ matrix.abi }}
+          path: wheelhouse/*.whl
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: pipx run build --sdist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  publish:
+    needs: [wheels, android, sdist]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1

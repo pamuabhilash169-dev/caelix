@@ -1,0 +1,29 @@
+CAELIX caelix [hi]
+["a", "b", "", "c"] 4
+["a", "b", "c"]
+x-1-2.5-true-null
+1 two 1
+true true false
+2 -1 2
+bcd ef [2, 3, 4] []
+["h", "e", "y"] 65 b
+[007] [ab   ] [toolong]
+[1, 2, 2.5, 5, 9] ["apple", "fig", "pear"] []
+Amy 25
+Zed 30
+Bob 30
+Amy
+[3, 2, 1] cba
+3 [1, 2]
+["first", 1, "mid", 2]
+6 3.5 0
+[1, 2, 3, 4, 5] [5, 3, 1] [] [0, 5, 10]
+[1, 2, "a"] 2 z
+{a: [1]} {a: [1], b: 2} [1, 2]
+core.pop: the list is empty
+core.sort: cannot compare String and Int
+core.replace: the text to replace cannot be empty
+assertion failed: boom
+core.upper expects a String but got Int
+core.chr expects an ASCII code from 1 to 127
+String

@@ -1,0 +1,4 @@
+name = ask "Enter your name: "
+age = number(ask "Enter your age: ")
+display "Welcome " + name
+display age + 1

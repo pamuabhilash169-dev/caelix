@@ -1,0 +1,18 @@
+odd 1
+even 2
+odd 3
+done 3
+30
+else branch
+{a: 1, b: [2, 3]}
+2
+caught oops
+0
+5
+10
+3
+2
+1
+x is 3
+x is -1
+end of file

@@ -1,0 +1,26 @@
+// parser.clx: print the syntax tree of a Caelix file, in exactly the format of `caelix --ast file.clx`.
+//
+// The parser itself is the module parse.clx (a port of src/parser.c, written in Caelix) on top of the lexer module
+// lex.clx. Step 2 of self-hosting:
+//
+//     caelix compiler/parser.clx program.clx         # this parser
+//     caelix --ast program.clx                       # the C parser: the output must be identical
+//
+// A syntax error is reported like the C parser reports it (message, source line, caret) and exits with status 65.
+use parse
+use lex
+use files
+use system
+
+args = system.args()
+if length(args) < 1
+  say "usage: caelix compiler/parser.clx <file.clx>"
+  system.exit(64)
+path = args[0]
+src = files.read(path)
+tree = null
+try
+  tree = parse.parse_source(path, src)
+catch err
+  lex.report_error(path, src, err)
+parse.dump_ast(tree)

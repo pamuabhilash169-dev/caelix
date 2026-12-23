@@ -1,0 +1,31 @@
+// A tiny persistent todo list. Usage:
+//   caelix todo.clx add Buy milk
+//   caelix todo.clx done 1
+//   caelix todo.clx list
+use database
+use core
+use system
+
+args = system.args()
+db = database.open("todo.db")
+database.create_table(db, "tasks")
+
+if length(args) == 0
+  display "usage: caelix todo.clx add <text> | done <id> | list"
+elif args[0] == "add"
+  text = core.join(core.slice(args, 1), " ")
+  id = database.insert(db, "tasks", {text: text, done: false})
+  display "added #{id}: {text}"
+elif args[0] == "done"
+  ok = database.update(db, "tasks", number(args[1]), {done: true})
+  display ok
+elif args[0] == "list"
+  for task in database.all(db, "tasks")
+    mark = " "
+    if task.done
+      mark = "x"
+    display "[{mark}]", core.pad_left(string(task.id), 3), task.text
+  display database.count(db, "tasks", {done: false}), "open"
+else
+  display "unknown command:", args[0]
+database.close(db)

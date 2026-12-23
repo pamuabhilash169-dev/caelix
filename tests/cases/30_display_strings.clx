@@ -1,0 +1,57 @@
+// string operations
+name = "pamu"
+display uppercase(name)
+display lowercase("PAMU")
+display capitalize("hello world")
+display "[" + shred("  hello  ") + "]"
+display reverse("Caelix")
+display length("Caelix")
+display ridiculous("simple")
+
+// the value can be any expression, another operation (chained with ;), or an interpolated string
+display uppercase(name + "!"), length([1, 2, 3]), length({a: 1})
+display uppercase;reverse("abc"), capitalize;shred("   padded")
+display uppercase("hi {name}")
+display ridiculous("hello world"), ridiculous("ab1c2d"), capitalize(""), reverse(""), capitalize("éa"), reverse("héllo")
+display uppercase("ok") + " and " + lowercase("FINE")
+count = length("four") + 1
+display count
+
+// the words are still ordinary names when no parenthesis follows
+reverse = {a: 1}
+display reverse.a
+uppercase = 7
+display uppercase + 1
+
+// sep
+display "Hello", "World" sep = " "
+display "Hello", "World" sep = ""
+display "Hello", "World" sep = "-"
+display 1, 2, 3 sep = ", "
+display "only one" sep = "!"
+display "a", "b" sep = "/n/"
+sep = "?"
+display sep
+display "x", sep
+
+// "/n/" newline
+display "hello/n/world"
+display "a/n/b/n/c"
+display "tab\tand\nnewline still work"
+display "literal \/n/ text", "http://x/nope"
+x = "line1/n/line2"
+display length(x)
+
+// errors are catchable and explain themselves
+for case in [1, 2, 3, 4]
+  try
+    if case == 1
+      display uppercase(5)
+    elif case == 2
+      display length(5)
+    elif case == 3
+      display "a", "b" sep = 5
+    else
+      display reverse(null)
+  catch e
+    display e

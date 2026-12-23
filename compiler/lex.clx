@@ -1,0 +1,438 @@
+// lex.clx: the Caelix lexer as a module (a port of src/lexer.c), used by lexer.clx and parse.clx.
+//
+//     tokens = lex.tokenize(file, source, start_line, indent_mode)
+//
+// A token is a list: [type, line, column, text, value]. `type` is the name of the C token ("T_IDENT"), `text` is the
+// lexeme (for strings: the raw contents between the quotes), `value` is the integer value of a T_INT.
+// A lexical error is raised with `fail` as the text "E|line|column|message"; lex.report_error() prints it the way the
+// C lexer does (message, source line, caret) and exits with status 65.
+use core
+use files
+use system
+
+INDENT_WIDTH = 2
+BS = core.chr(92)        // backslash
+DQ = core.chr(34)        // double quote
+
+// ---- keywords: the word -> the name of its token
+KW = {"display": "T_DISPLAY", "say": "T_DISPLAY", "let": "T_LET", "mut": "T_MUT", "ask": "T_ASK", "if": "T_IF", "elif": "T_ELIF", "else": "T_ELSE", "while": "T_WHILE", "for": "T_FOR", "in": "T_IN", "repeat": "T_REPEAT", "forever": "T_FOREVER", "pass": "T_PASS", "skip": "T_SKIP", "stop": "T_STOP", "function": "T_FUNCTION", "give": "T_GIVE", "class": "T_CLASS", "try": "T_TRY", "catch": "T_CATCH", "use": "T_USE", "and": "T_AND", "or": "T_OR", "not": "T_NOT", "true": "T_TRUE", "false": "T_FALSE", "null": "T_NULL"}
+
+// ---- how a byte is written inside a quoted token text (the same escapes as the C dump)
+HEX = "0123456789abcdef"
+ESC = []
+for k in 0, 255
+  if k == 34
+    add(ESC, BS + DQ)
+  elif k == 92
+    add(ESC, BS + BS)
+  elif k == 10
+    add(ESC, BS + "n")
+  elif k == 9
+    add(ESC, BS + "t")
+  elif k == 13
+    add(ESC, BS + "r")
+  elif k < 32 or k >= 127
+    add(ESC, BS + "x" + HEX[k $ 16] + HEX[k % 16])
+  else
+    add(ESC, core.chr(k))
+
+// ---- character classes (bytes, the C locale)
+function is_digit(c)
+  give c >= 48 and c <= 57
+function is_alpha(c)
+  give (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+function is_alnum(c)
+  give is_digit(c) or is_alpha(c)
+function is_xdigit(c)
+  give is_digit(c) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102)
+function digit_value(c)
+  if c <= 57
+    give c - 48
+  if c <= 70
+    give c - 55
+  give c - 87
+
+// ---- module state: the bytes being lexed, with zero padding standing in for C's string terminator
+B = []
+
+function text_of(from, to)
+  give core.from_bytes(core.slice(B, from, to))
+
+// a text as the quoted, escaped string the dumps print
+function quote_text(text)
+  bytes = core.bytes(text)
+  parts = [DQ]
+  for b in bytes
+    add(parts, ESC[b])
+  add(parts, DQ)
+  give core.join(parts, "")
+
+function quote(from, to)
+  parts = [DQ]
+  j = from
+  while j < to
+    add(parts, ESC[B[j]])
+    j += 1
+  add(parts, DQ)
+  give core.join(parts, "")
+
+// a lexical error is raised, so that a caller (the parser, for text inside a string) can recover from it
+function syntax_error(line, col, message)
+  fail "E|{line}|{col}|{message}"
+
+// print an error raised by tokenize / the parser as src/error.c prints it: message, source line, caret; exit 65.
+// Anything that is not a syntax error is raised again.
+function report_error(path, src, err)
+  if not starts_with_e(err)
+    fail err
+  rest = core.slice(err, 2)
+  p1 = core.index_of(rest, "|")
+  line = number(core.slice(rest, 0, p1))
+  rest = core.slice(rest, p1 + 1)
+  p2 = core.index_of(rest, "|")
+  col = number(core.slice(rest, 0, p2))
+  message = core.slice(rest, p2 + 1)
+  bytes = core.bytes(src)
+  for pad in 1, 4
+    add(bytes, 0)
+  say "Syntax error [{path}:{line}:{col}]: {message}"
+  p = 0
+  l = 1
+  while l < line and bytes[p] != 0
+    while bytes[p] != 0 and bytes[p] != 10
+      p += 1
+    if bytes[p] != 0
+      p += 1
+    l += 1
+  len = 0
+  while bytes[p + len] != 0 and bytes[p + len] != 10 and bytes[p + len] != 13
+    len += 1
+  say " " + core.pad_left("{line}", 4) + " | " + core.from_bytes(core.slice(bytes, p, p + len))
+  if col > 0
+    pointer = "      | "
+    k = 0
+    while k < col - 1 and k < len
+      if bytes[p + k] == 9
+        pointer += core.chr(9)
+      else
+        pointer += " "
+      k += 1
+    say pointer + "^"
+  system.exit(65)
+
+function starts_with_e(err)
+  give length(err) > 2 and core.slice(err, 0, 2) == "E|"
+
+// the value of the digits B[from..to) in a base, or -1 when it does not fit in 64 bits
+function parse_digits(from, to, base)
+  limit = 9223372036854775807
+  v = 0
+  j = from
+  while j < to
+    d = digit_value(B[j])
+    if v > (limit - d) $ base
+      give -1
+    v = v * base + d
+    j += 1
+  give v
+
+// an operator or punctuation token starting with byte c (n is the byte after it): [token name, length]
+function operator_token(c, n, line, col)
+  if c == 43
+    if n == 61
+      give ["T_PLUS_EQ", 2]
+    give ["T_PLUS", 1]
+  if c == 45
+    if n == 61
+      give ["T_MINUS_EQ", 2]
+    give ["T_MINUS", 1]
+  if c == 42
+    if n == 42
+      give ["T_POW", 2]
+    if n == 61
+      give ["T_STAR_EQ", 2]
+    give ["T_STAR", 1]
+  if c == 47
+    if n == 61
+      give ["T_SLASH_EQ", 2]
+    give ["T_SLASH", 1]
+  if c == 37
+    give ["T_PERCENT", 1]
+  if c == 61
+    if n == 61
+      give ["T_EQ", 2]
+    give ["T_ASSIGN", 1]
+  if c == 33
+    if n == 61
+      give ["T_NE", 2]
+    syntax_error(line, col, "unexpected '!' (use 'not' for negation, '!=' for inequality)")
+  if c == 60
+    if n == 61
+      give ["T_LE", 2]
+    if n == 60
+      give ["T_SHL", 2]
+    give ["T_LT", 1]
+  if c == 62
+    if n == 61
+      give ["T_GE", 2]
+    if n == 62
+      give ["T_SHR", 2]
+    give ["T_GT", 1]
+  if c == 36
+    if n == 61
+      give ["T_DOLLAR_EQ", 2]
+    give ["T_DOLLAR", 1]
+  if c == 59
+    give ["T_SEMI", 1]
+  if c == 38
+    give ["T_AMP", 1]
+  if c == 124
+    give ["T_PIPE", 1]
+  if c == 94
+    give ["T_CARET", 1]
+  if c == 126
+    give ["T_TILDE", 1]
+  if c == 40
+    give ["T_LPAREN", 1]
+  if c == 41
+    give ["T_RPAREN", 1]
+  if c == 91
+    give ["T_LBRACKET", 1]
+  if c == 93
+    give ["T_RBRACKET", 1]
+  if c == 123
+    give ["T_LBRACE", 1]
+  if c == 125
+    give ["T_RBRACE", 1]
+  if c == 44
+    give ["T_COMMA", 1]
+  if c == 46
+    give ["T_DOT", 1]
+  if c == 58
+    give ["T_COLON", 1]
+  syntax_error(line, col, "unexpected character '{core.from_bytes([c])}'")
+
+// ---- the lexer proper: state is the same as in src/lexer.c.
+// indent_mode is false for the text inside {...} of a string: no INDENT/DEDENT, tabs are fine.
+function tokenize(file, src, start_line, indent_mode)
+  B = core.bytes(src)
+  for pad in 1, 4
+    add(B, 0)
+  toks = []
+  last = "T_EOF"      // the type of the previous token ("T_EOF" = none yet)
+  count = 0           // tokens so far
+  line = start_line
+  ls = 0              // index where the current line starts
+  depth = 0           // nesting of ( [ {  : newlines do not end a statement inside them
+  i = 0
+  levels = []         // the indentation stack
+  for lv in 1, 256
+    add(levels, 0)
+  top = 0
+  at_line_start = true     // no token yet on this logical line
+  in_leading = true        // still reading this physical line's leading spaces
+  pending = 0              // leading spaces seen
+
+  while B[i] != 0
+    c = B[i]
+    col = i - ls + 1
+
+    // blanks (and the \r of a CRLF line end); leading blanks count as indentation
+    if c == 32 or c == 9 or c == 13
+      if indent_mode and at_line_start and in_leading and depth == 0
+        if c == 9
+          syntax_error(line, col, "tabs are not allowed in indentation; use {INDENT_WIDTH} spaces per level")
+        if c == 32
+          pending += 1
+      i += 1
+      skip
+
+    if c == 10
+      if depth == 0 and count > 0 and last != "T_NEWLINE"
+        add(toks, ["T_NEWLINE", line, col, BS + "n", 0])
+        last = "T_NEWLINE"
+        count += 1
+      i += 1
+      line += 1
+      ls = i
+      if depth == 0
+        at_line_start = true
+        in_leading = true
+        pending = 0
+      skip
+    in_leading = false
+
+    // the first real token of a logical line: its leading spaces become INDENT / DEDENT tokens
+    if indent_mode and at_line_start and depth == 0 and not (c == 47 and (B[i + 1] == 47 or B[i + 1] == 42))
+      n = pending
+      if n % INDENT_WIDTH != 0
+        syntax_error(line, 1, "indentation must be a multiple of {INDENT_WIDTH} spaces (this line has {n})")
+      if n > levels[top]
+        if n != levels[top] + INDENT_WIDTH
+          syntax_error(line, 1, "indented too far: use exactly {INDENT_WIDTH} spaces more than the line above (expected {levels[top] + INDENT_WIDTH}, found {n})")
+        if top >= 255
+          syntax_error(line, 1, "blocks are nested too deeply")
+        top += 1
+        levels[top] = n
+        add(toks, ["T_INDENT", line, n + 1, "", 0])
+        last = "T_INDENT"
+        count += 1
+      else
+        while levels[top] > n
+          top -= 1
+          add(toks, ["T_DEDENT", line, n + 1, "", 0])
+          last = "T_DEDENT"
+          count += 1
+      at_line_start = false
+
+    // comments: // to the end of the line, /* ... */ over several lines
+    if c == 47 and B[i + 1] == 47
+      while B[i] != 0 and B[i] != 10
+        i += 1
+      skip
+    if c == 47 and B[i + 1] == 42
+      sl = line
+      i += 2
+      while B[i] != 0 and not (B[i] == 42 and B[i + 1] == 47)
+        if B[i] == 10
+          line += 1
+          ls = i + 1
+        i += 1
+      if B[i] == 0
+        syntax_error(sl, col, "unterminated block comment")
+      i += 2
+      skip
+
+    // numbers: decimal, 0x hex, 0b binary, and floats (1.5, 2e3)
+    if is_digit(c)
+      st = i
+      done = false
+      if B[i] == 48 and (B[i + 1] == 120 or B[i + 1] == 88 or B[i + 1] == 98 or B[i + 1] == 66)
+        base = 2
+        if B[i + 1] == 120 or B[i + 1] == 88
+          base = 16
+        j = i + 2
+        while (base == 16 and is_xdigit(B[j])) or (base == 2 and (B[j] == 48 or B[j] == 49))
+          j += 1
+        if j > i + 2 and not is_alnum(B[j]) and B[j] != 95
+          v = parse_digits(i + 2, j, base)
+          if v < 0
+            syntax_error(line, col, "integer literal '{text_of(st, j)}' is too large")
+          add(toks, ["T_INT", line, col, text_of(st, j), v])
+          last = "T_INT"
+          count += 1
+          i = j
+          done = true
+      if not done
+        isf = false
+        while is_digit(B[i])
+          i += 1
+        if B[i] == 46 and is_digit(B[i + 1])
+          isf = true
+          i += 1
+          while is_digit(B[i])
+            i += 1
+        if (B[i] == 101 or B[i] == 69) and (is_digit(B[i + 1]) or ((B[i + 1] == 43 or B[i + 1] == 45) and is_digit(B[i + 2])))
+          isf = true
+          i += 2
+          while is_digit(B[i])
+            i += 1
+        if isf
+          add(toks, ["T_FLOAT", line, col, text_of(st, i), 0])
+          last = "T_FLOAT"
+        else
+          v = parse_digits(st, i, 10)
+          if v < 0
+            syntax_error(line, col, "integer literal '{text_of(st, i)}' is too large")
+          add(toks, ["T_INT", line, col, text_of(st, i), v])
+          last = "T_INT"
+        count += 1
+      skip
+
+    // names and keywords
+    if is_alpha(c) or c == 95
+      st = i
+      while is_alnum(B[i]) or B[i] == 95
+        i += 1
+      word = text_of(st, i)
+      if word in KW
+        add(toks, [KW[word], line, col, word, 0])
+        last = KW[word]
+      else
+        add(toks, ["T_IDENT", line, col, word, 0])
+        last = "T_IDENT"
+      count += 1
+      skip
+
+    // strings: "..." or '...', a backslash keeps the next byte; they may span lines
+    if c == 34 or c == 39
+      q = c
+      sl = line
+      j = i + 1
+      while B[j] != 0 and B[j] != q
+        if B[j] == 92 and B[j + 1] != 0
+          if B[j + 1] == 10
+            line += 1
+            ls = j + 2
+          j += 2
+          skip
+        if B[j] == 10
+          line += 1
+          ls = j + 1
+        j += 1
+      if B[j] == 0
+        syntax_error(sl, col, "unterminated string")
+      add(toks, ["T_STRING", sl, col, text_of(i + 1, j), 0])
+      last = "T_STRING"
+      count += 1
+      i = j + 1
+      skip
+
+    // x++ / x--: only directly after a name or ']' and when what follows cannot start an operand
+    n = B[i + 1]
+    if (c == 43 and n == 43) or (c == 45 and n == 45)
+      if last == "T_IDENT" or last == "T_RBRACKET"
+        k = i + 2
+        while B[k] == 32 or B[k] == 9 or B[k] == 13
+          k += 1
+        nx = B[k]
+        word_op = false
+        if is_alpha(nx)
+          e = k
+          while is_alnum(B[e]) or B[e] == 95
+            e += 1
+          w = text_of(k, e)
+          word_op = w == "and" or w == "or" or w == "in"
+        ends = nx == 0 or nx == 10 or (nx == 47 and B[k + 1] == 47) or nx == 41 or nx == 93 or nx == 125 or nx == 58 or nx == 44
+        operator_next = nx == 42 or nx == 47 or nx == 37 or nx == 61 or nx == 60 or nx == 62 or nx == 33 or nx == 38 or nx == 124 or nx == 94 or nx == 36 or nx == 43 or (nx == 45 and c == 43)
+        if ends or word_op or (operator_next and nx != 61) or (nx == 61 and B[k + 1] == 61)
+          if c == 43
+            last = "T_INC"
+          else
+            last = "T_DEC"
+          add(toks, [last, line, col, text_of(i, i + 2), 0])
+          count += 1
+          i += 2
+          skip
+
+    // everything else: operators and punctuation
+    op = operator_token(c, n, line, col)
+    tt = op[0]
+    if tt == "T_LPAREN" or tt == "T_LBRACKET" or tt == "T_LBRACE"
+      depth += 1
+    elif tt == "T_RPAREN" or tt == "T_RBRACKET" or tt == "T_RBRACE"
+      if depth > 0
+        depth -= 1
+    add(toks, [tt, line, col, text_of(i, i + op[1]), 0])
+    last = tt
+    count += 1
+    i += op[1]
+
+  // the end: a final NEWLINE, the DEDENTs that close open blocks, then EOF
+  if count > 0 and last != "T_NEWLINE"
+    add(toks, ["T_NEWLINE", line, i - ls + 1, BS + "n", 0])
+  while top > 0
+    top -= 1
+    add(toks, ["T_DEDENT", line, 1, "", 0])
+  add(toks, ["T_EOF", line, i - ls + 1, "", 0])
+  give toks

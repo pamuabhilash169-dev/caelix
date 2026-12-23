@@ -1,0 +1,57 @@
+use database
+use core
+db = database.open(":memory:")
+display database.create_table(db, "users"), database.create_table(db, "users"), database.tables(db)
+a = database.insert(db, "users", {name: "Amy", age: 25, tags: ["x"]})
+b = database.insert(db, "users", {name: "Bob", age: 30})
+c = database.insert(db, "users", {name: "Cy", age: 30})
+display a, b, c, database.count(db, "users")
+display database.get(db, "users", b)
+display database.get(db, "users", 99)
+display database.find(db, "users", {age: 30})
+display database.count(db, "users", {age: 30}), database.count(db, "users", {age: 1})
+display database.update(db, "users", a, {age: 26, city: "Oslo"}), database.update(db, "users", 99, {age: 1})
+display database.get(db, "users", a)
+display database.delete(db, "users", b), database.delete(db, "users", b)
+for row in database.all(db, "users")
+  display row.id, row.name
+// rows come back as copies: editing one does not change the database
+r = database.get(db, "users", a)
+r.name = "CHANGED"
+display database.get(db, "users", a).name
+for case in [1, 2, 3, 4, 5]
+  try
+    if case == 1
+      database.insert(db, "nope", {})
+    elif case == 2
+      database.insert(db, "users", {id: 5})
+    elif case == 3
+      database.insert(db, "users", {f: type})
+    elif case == 4
+      database.update(db, "users", a, {id: 9})
+    else
+      database.get(77, "users", 1)
+  catch e
+    display e
+display database.drop_table(db, "users"), database.drop_table(db, "users"), database.tables(db)
+database.close(db)
+
+// persistence to a file
+path = "caelix_test.db"
+d1 = database.open(path)
+database.create_table(d1, "notes")
+database.insert(d1, "notes", {text: "first", score: 1.5, ok: true, none: null})
+database.insert(d1, "notes", {text: "second \"quoted\"", score: 2})
+database.close(d1)
+d2 = database.open(path)
+display database.all(d2, "notes")
+display database.insert(d2, "notes", {text: "third"})
+database.save(d2)
+database.close(d2)
+d3 = database.open(path)
+display database.count(d3, "notes"), database.get(d3, "notes", 3).text
+database.close(d3)
+try
+  database.count(d3, "notes")
+catch e
+  display e

@@ -1,0 +1,3 @@
+Syntax error [46_error_stray_else.clx:1:1]: unexpected 'else': it must come right after the matching if / try block, at the same indentation
+    1 | else
+      | ^

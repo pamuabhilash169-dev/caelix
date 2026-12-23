@@ -1,0 +1,7 @@
+// Tiny example stdlib module
+function clamp(x, lo, hi)
+  if x < lo
+    give lo
+  if x > hi
+    give hi
+  give x

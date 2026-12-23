@@ -1,0 +1,2 @@
+Runtime error [29_super_no_parent.clx:3]: class 'A' has no parent class, so 'super' cannot be used
+    3 |     give super.f()

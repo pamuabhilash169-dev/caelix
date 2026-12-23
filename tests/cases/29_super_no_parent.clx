@@ -1,0 +1,4 @@
+class A
+  function f()
+    give super.f()
+A().f()

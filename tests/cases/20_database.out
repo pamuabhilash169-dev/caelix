@@ -1,0 +1,22 @@
+true false ["users"]
+1 2 3 3
+{id: 2, name: "Bob", age: 30}
+null
+[{id: 2, name: "Bob", age: 30}, {id: 3, name: "Cy", age: 30}]
+2 0
+true false
+{id: 1, name: "Amy", age: 26, tags: ["x"], city: "Oslo"}
+true false
+1 Amy
+3 Cy
+Amy
+database: no such table 'nope' (create it with database.create_table)
+database.insert: rows get their 'id' automatically; remove the 'id' key
+json.stringify: cannot encode a value of type Function
+database.update: the 'id' of a row cannot be changed
+database: invalid or closed database handle
+true false []
+[{id: 1, text: "first", score: 1.5, ok: true, none: null}, {id: 2, text: "second "quoted"", score: 2}]
+3
+3 third
+database: invalid or closed database handle

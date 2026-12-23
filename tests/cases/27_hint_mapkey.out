@@ -1,0 +1,2 @@
+Runtime error [27_hint_mapkey.clx:2]: map has no key 'helth' (did you mean 'health'?)
+    2 | display player.helth

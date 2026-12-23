@@ -1,0 +1,15 @@
+3 -4 -4 3 0
+3.0 -4.0 3.0
+11
+2.5 2 2
+14
+-15
+4.0
+cost $5 stays text 3 in a string
+-9223372036854775808
+18 3
+30
+floor division by zero
+floor division by zero
+integer overflow in '$'
+cannot floor-divide String and Int

@@ -1,0 +1,7 @@
+true
+500 n500 {id: 1, name: "n1"}
+["a", "b"]
+["v11", "v22", "v33", "v44", "v55"]
+start-mid-mid-end
+["mid", "xmid", {a: "mid"}]
+boom 50

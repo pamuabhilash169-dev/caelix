@@ -1,0 +1,14 @@
+display "Hello, World!"
+display 100
+name = "ShadowHex"
+display name
+display "Hello " + name
+display 10 + 20
+display "Age: ", 14
+display 7 / 2, 10 / 2, 2 ** 10, -2 ** 2, 7 % 3, -7 % 3
+display 1.5 + 1, 0.1 + 0.2
+display true, false, null
+// comment
+/* multi
+line */
+display "done" // trailing

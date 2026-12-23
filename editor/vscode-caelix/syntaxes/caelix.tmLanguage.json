@@ -1,0 +1,48 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Caelix",
+  "scopeName": "source.caelix",
+  "patterns": [
+    { "include": "#comments" }, { "include": "#strings" }, { "include": "#numbers" },
+    { "include": "#keywords" }, { "include": "#calls" }, { "include": "#classes" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.caelix", "match": "//.*$" },
+        { "name": "comment.block.caelix", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        { "name": "string.quoted.double.caelix", "begin": "\"", "end": "\"",
+          "patterns": [ { "include": "#escape" }, { "include": "#interp" } ] },
+        { "name": "string.quoted.single.caelix", "begin": "'", "end": "'",
+          "patterns": [ { "include": "#escape" }, { "include": "#interp" } ] }
+      ]
+    },
+    "escape": { "name": "constant.character.escape.caelix", "match": "\\\\.|/n/" },
+    "interp": {
+      "name": "meta.interpolation.caelix",
+      "match": "\\{[A-Za-z_][A-Za-z0-9_.' +*/%\\[\\]()-]*\\}",
+      "captures": { "0": { "name": "variable.other.interpolation.caelix" } }
+    },
+    "numbers": { "name": "constant.numeric.caelix", "match": "\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b" },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.caelix", "match": "\\b(if|elif|else|while|for|in|repeat|times|forever|pass|skip|stop|function|give|class|extends|try|catch|use)\\b" },
+        { "name": "keyword.operator.logical.caelix", "match": "\\b(and|or|not)\\b" },
+        { "match": "\\b(ask)\\s*(\\()(int|float|bool|str)(\\))",
+          "captures": { "1": { "name": "support.function.builtin.caelix" }, "3": { "name": "storage.type.caelix" } } },
+        { "name": "support.function.builtin.caelix", "match": "\\b(display|ask)\\b" },
+        { "name": "support.function.builtin.caelix", "match": "\\b(uppercase|lowercase|capitalize|shred|reverse|length|ridiculous)\\b(?=\\.[\"'{a-z])" },
+        { "name": "keyword.other.caelix", "match": "\\bsep\\b(?=\\s*=)" },
+        { "name": "support.function.builtin.caelix", "match": "\\b(length|type|number|string|add|remove|keys|has|read|fail|exit|quit|is_a)\\b" },
+        { "name": "constant.language.caelix", "match": "\\b(true|false|null)\\b" },
+        { "name": "variable.language.self.caelix", "match": "\\b(self|super)\\b" }
+      ]
+    },
+    "calls": { "name": "entity.name.function.caelix", "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()" },
+    "classes": { "name": "entity.name.type.class.caelix", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+  }
+}

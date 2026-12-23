@@ -1,0 +1,60 @@
+; Caelix IR for slots.clx (2 functions, 3 frames)
+frame 0: 2 slots  [0=add, 1=count]
+frame 1: 3 slots  [0=a, 1=b, 2=total]  params: 0 1
+frame 2: 1 slots  [0=i]
+decl 0: func add -> f1
+
+func f0 main main (frame 0)  regs=14
+    safepoint    ; line 1
+    deffunc    ^0.0, decl 0   ; line 1
+    safepoint    ; line 4
+    cint       r0, 0   ; line 4
+    store      "count", r0 [^0.1]   ; line 4
+    safepoint    ; line 5
+    cint       r1, 1   ; line 5
+    cint       r2, 3   ; line 5
+    cint       r3, 1   ; line 5
+    rngchk     r1, r2, step r3   ; line 5
+    mov        r4, r1   ; line 5
+  L0:
+    rngtest    r5, i=r4 limit=r2 step=r3   ; line 5
+    br         r5, L1, L3   ; line 5
+  L1:
+    envpush    e0 = frame 2 (1 slots)   ; line 5
+    set        ^0.0, r4   ; env e0   ; line 5
+    safepoint    ; env e0   ; line 6
+    load       r6, "add" [^1.0]   ; env e0   ; line 6
+    rootmark   m0   ; env e0   ; line 6
+    rootpush   r6   ; env e0   ; line 6
+    load       r7, "i" [^0.0]   ; env e0   ; line 6
+    rootpush   r7   ; env e0   ; line 6
+    cint       r8, 1   ; env e0   ; line 6
+    rootpush   r8   ; env e0   ; line 6
+    call       r9, r6(r7, r8)   ; env e0   ; line 6
+    rootrestore m0   ; env e0   ; line 6
+    load       r10, "count" [^1.1] +cur   ; env e0   ; line 6
+    bin        r11, r10 + r9   ; env e0   ; line 6
+    store      "count", r11 [^1.1]   ; env e0   ; line 6
+    envpop     e0   ; env e0   ; line 5
+    rngstep    r4 += r3, else L3   ; line 5
+    jmp        L0   ; line 5
+  L3:
+    safepoint    ; line 7
+    dspbegin   #0, 2 parts   ; line 7
+    cstr       r12, "count"   ; line 7
+    dsppart    #0[0], r12   ; line 7
+    load       r13, "count" [^0.1]   ; line 7
+    dsppart    #0[1], r13   ; line 7
+    dspend     #0   ; line 7
+    return     none   ; line 0
+
+func f1 func add (frame 1)  regs=4
+    safepoint    ; line 2
+    load       r0, "a" [^0.0]   ; line 2
+    load       r1, "b" [^0.1]   ; line 2
+    bin        r2, r0 + r1   ; line 2
+    store      "total", r2 [^0.2]   ; line 2
+    safepoint    ; line 3
+    load       r3, "total" [^0.2]   ; line 3
+    setret     r3   ; line 3
+    return     give   ; line 3

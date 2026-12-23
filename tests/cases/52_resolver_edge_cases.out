@@ -1,0 +1,23 @@
+5
+5 5
+11
+z after if:
+z is block-local
+100
+0
+changed global
+1 2 1 3
+2
+ready
+undefined variable 'undefined_thing'
+undefined variable 'counter_totl' (did you mean 'counter_total'?)
+undefined variable 'counter_totl' (did you mean 'counter_total'?)
+undefined variable 'itme' (did you mean 'item'?)
+undefined variable 'itme' (did you mean 'item'?)
+109
+last_err is catch-local
+iteration 1 has no only_first
+iteration 2 has no only_first
+3 x 2 = 6
+14
+undefined variable 'nothing_here'

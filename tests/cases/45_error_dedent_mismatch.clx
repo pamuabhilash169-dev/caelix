@@ -1,0 +1,4 @@
+function f()
+  display 1
+ else
+  display 2

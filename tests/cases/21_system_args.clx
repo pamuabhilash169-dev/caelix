@@ -1,0 +1,2 @@
+use system
+display system.args()

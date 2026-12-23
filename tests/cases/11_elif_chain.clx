@@ -1,0 +1,18 @@
+x = 2
+if x == 1
+  display "one"
+elif x == 2
+  display "two"
+elif x == 3
+  display "three"
+else
+  display "other"
+if x == 9
+  display "nine"
+elif x == 2
+  display "elif works"
+if x == 9
+  display "no"
+else
+  if x == 2
+    display "an if inside else, on its own line"

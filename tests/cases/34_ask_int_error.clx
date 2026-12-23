@@ -1,0 +1,2 @@
+age = ask (int) "Age: "
+display "never printed"

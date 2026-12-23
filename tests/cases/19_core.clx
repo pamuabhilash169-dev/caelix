@@ -1,0 +1,48 @@
+use core
+display core.upper("Caelix"), core.lower("CAELIX"), "[" + core.trim("  hi  ") + "]"
+parts = core.split("a,b,,c", ",")
+display parts, length(parts)
+display core.split("abc", "")
+display core.join(["x", 1, 2.5, true, null], "-")
+display core.replace("one two one", "one", "1")
+display core.starts_with("caelix", "cae"), core.ends_with("caelix", "ix"), core.starts_with("a", "abc")
+display core.index_of("hello", "ll"), core.index_of("hello", "z"), core.index_of([5, 6, 7], 7)
+display core.slice("abcdef", 1, 4), core.slice("abcdef", -2), core.slice([1, 2, 3, 4, 5], 1, -1), core.slice([1, 2], 5)
+display core.chars("hey"), core.ord("A"), core.chr(98)
+display "[" + core.pad_left("7", 3, "0") + "]", "[" + core.pad_right("ab", 5) + "]", "[" + core.pad_left("toolong", 3) + "]"
+display core.sort([5, 2.5, 9, 1, 2]), core.sort(["pear", "apple", "fig"]), core.sort([])
+people = [{name: "Zed", age: 30}, {name: "Amy", age: 25}, {name: "Bob", age: 30}]
+for p in core.sort_by(people, "age")
+  display p.name, p.age
+display core.sort_by(people, "name")[0].name
+display core.reverse([1, 2, 3]), core.reverse("abc")
+stack = [1, 2, 3]
+display core.pop(stack), stack
+core.insert(stack, 0, "first")
+core.insert(stack, -1, "mid")
+display stack
+display core.sum([1, 2, 3]), core.sum([1, 2.5]), core.sum([])
+display core.range(1, 5), core.range(5, 1, -2), core.range(5, 1), core.range(0, 10, 5)
+display core.unique([1, 2, 1, "a", "a", 2]), core.min([4, 2, 8]), core.max(["b", "z", "a"])
+orig = {a: [1]}
+dup = core.copy(orig)
+dup.b = 2
+display orig, dup, core.values({x: 1, y: 2})
+core.assert(1 == 1)
+for bad in [1, 2, 3, 4, 5, 6]
+  try
+    if bad == 1
+      core.pop([])
+    elif bad == 2
+      core.sort([1, "a"])
+    elif bad == 3
+      core.replace("abc", "", "x")
+    elif bad == 4
+      core.assert(false, "boom")
+    elif bad == 5
+      core.upper(5)
+    else
+      core.chr(300)
+  catch e
+    display e
+display type(core.version)

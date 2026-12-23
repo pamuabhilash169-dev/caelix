@@ -1,0 +1,152 @@
+// iropt.clx: clean-up passes over the IR, written in Caelix (a port of src/iropt.c).
+//
+//   1. unreachable code     instructions after an unconditional transfer (jmp, br, return) up to the next label
+//   2. jumps to the next    `jmp L` immediately followed by `L:`
+//   3. unused labels        labels nothing jumps to
+//   4. dead definitions     constants, copies and truthiness tests whose result register is never read
+//   5. repeated safepoints  two statement boundaries with nothing in between
+//
+// Every pass preserves behaviour exactly: nothing that can raise an error or touch a frame is removed.
+// The passes feed each other, so they run to a fixed point (at most 8 rounds).
+use core
+use ir
+
+PURE = ["cint", "cflt", "cstr", "cbool", "cnull", "mov", "truthy"]
+ENDS_BLOCK = ["jmp", "br", "return", "retv"]
+READS_A = ["mov", "store", "set", "typed", "un", "truthy", "strop", "member", "bufval", "ask", "dsppart", "dspend", "br", "setret", "iterchk", "repchk", "rootpush", "retv", "echo"]
+READS_AB = ["bin", "index", "setmember"]
+READS_DA = ["listadd", "mapset"]
+READS_ABC = ["setindex", "rngchk", "rngtest", "iternext"]
+
+// the registers an instruction reads
+function reads_of(x)
+  op = x["op"]
+  regs = []
+  if op in READS_A
+    add(regs, x["a"])
+  elif op in READS_AB
+    add(regs, x["a"])
+    add(regs, x["b"])
+  elif op in READS_DA
+    add(regs, x["d"])
+    add(regs, x["a"])
+  elif op in READS_ABC
+    add(regs, x["a"])
+    add(regs, x["b"])
+    add(regs, x["c"])
+  elif op == "rngstep"
+    add(regs, x["a"])
+    add(regs, x["c"])
+  elif op == "call"
+    add(regs, x["a"])
+    for r in x["args"]
+      add(regs, r)
+  elif op == "brsig"
+    add(regs, x["d"])
+  give regs
+
+function drop_unreachable(f)
+  changed = false
+  dead = false
+  out = []
+  for x in f["code"]
+    if x["op"] == "label"
+      dead = false
+    if dead
+      changed = true
+    else
+      add(out, x)
+      if x["op"] in ENDS_BLOCK
+        dead = true
+  f["code"] = out
+  give changed
+
+function drop_jump_to_next(f)
+  changed = false
+  code = f["code"]
+  out = []
+  i = 0
+  while i < length(code)
+    x = code[i]
+    drop = false
+    if x["op"] == "jmp"
+      k = i + 1
+      while k < length(code) and code[k]["op"] == "label"
+        if code[k]["i"] == x["i"]
+          drop = true
+        k += 1
+    if drop
+      changed = true
+    else
+      add(out, x)
+    i += 1
+  f["code"] = out
+  give changed
+
+function drop_unused_labels(f)
+  used = {}
+  for x in f["code"]
+    op = x["op"]
+    xi = x["i"]
+    xb = x["b"]
+    xa = x["a"]
+    xc = x["c"]
+    if op == "jmp" or op == "rngstep" or op == "iternext"
+      used["{xi}"] = true
+    elif op == "br"
+      used["{xi}"] = true
+      used["{xb}"] = true
+    elif op == "brsig"
+      used["{xa}"] = true
+      used["{xb}"] = true
+      used["{xc}"] = true
+  changed = false
+  out = []
+  for x in f["code"]
+    xi = x["i"]
+    if x["op"] == "label" and not ("{xi}" in used)
+      changed = true
+    else
+      add(out, x)
+  f["code"] = out
+  give changed
+
+function drop_dead_defs(f)
+  reads = []
+  for r in 1, f["nregs"]
+    add(reads, 0)
+  for x in f["code"]
+    for r in reads_of(x)
+      if r >= 0
+        reads[r] = reads[r] + 1
+  changed = false
+  out = []
+  for x in f["code"]
+    if x["op"] in PURE and x["d"] >= 0 and reads[x["d"]] == 0
+      changed = true
+    else
+      add(out, x)
+  f["code"] = out
+  give changed
+
+function drop_repeated_safepoints(f)
+  changed = false
+  out = []
+  for x in f["code"]
+    if x["op"] == "safepoint" and length(out) > 0 and out[length(out) - 1]["op"] == "safepoint"
+      changed = true
+    else
+      add(out, x)
+  f["code"] = out
+  give changed
+
+function optimize(P)
+  for f in P["fns"]
+    for round in 1, 8
+      c1 = drop_unreachable(f)
+      c2 = drop_jump_to_next(f)
+      c3 = drop_unused_labels(f)
+      c4 = drop_dead_defs(f)
+      c5 = drop_repeated_safepoints(f)
+      if not (c1 or c2 or c3 or c4 or c5)
+        stop

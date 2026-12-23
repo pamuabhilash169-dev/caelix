@@ -1,0 +1,13 @@
+{"name":"Alex","tags":["a","b"],"level":5,"ratio":1.5,"ok":true,"none":null}
+{name: "Alex", tags: ["a", "b"], level: 5, ratio: 1.5, ok: true, none: null}
+true
+[1, 2.5, "x
+é", {k: [true, null]}]
+json.parse: expected a string key at position 1
+json.parse: unexpected character at position 3
+json.parse: unexpected character at position 0
+json.parse: expected ':' at position 5
+json.parse: unexpected trailing data at position 2
+{"x":1,"y":"two"}
+{k: [1, 2]}
+{"a":1}

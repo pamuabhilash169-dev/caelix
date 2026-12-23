@@ -1,0 +1,2 @@
+Runtime error [26_hint_variable.clx:2]: undefined variable 'usrname' (did you mean 'username'?)
+    2 | display usrname

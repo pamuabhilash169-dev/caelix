@@ -1,0 +1,13 @@
+Hello ShadowHex
+Result: 30
+Escaped {braces} and "quotes"	tab
+map: 5 and 2
+ababab
+single quoted
+Age: 14
+{"a": 1, "b": [1, 2]}
+{x: 1} and {}
+open { only
+n=5 set {1, 2} sum 6
+escape {n} still works
+{ }

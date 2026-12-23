@@ -1,0 +1,28 @@
+## Caelix (.clx) syntax highlighting for nano.
+## Install:   mkdir -p ~/.nano && cp caelix.nanorc ~/.nano/
+##            echo 'include "~/.nano/caelix.nanorc"' >> ~/.nanorc
+syntax "caelix" "\.clx$"
+comment "//"
+
+# Later rules win where they overlap, so the order matters.
+color brightblue "\<[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\("
+color brightyellow "\<[A-Z][A-Za-z0-9_]*\>"
+color brightblue "\<(length|type|number|string|add|remove|keys|has|read|fail|exit|quit|is_a)\>"
+# type cast in  ask (int) "..."  (colors the whole "ask (int)"; the ask rule below recolors the word itself)
+color brightyellow "\<ask[[:space:]]*\((int|float|bool|str)\)"
+color brightcyan "\<(display|ask)\>"
+# string operations: uppercase.{x}  length."text"  (the word and its dot)
+color brightblue "\<(uppercase|lowercase|capitalize|shred|reverse|length|ridiculous)\>\."
+# separator option of display:  display a, b sep = "-"
+color brightmagenta "\<sep\>[[:space:]]*="
+color brightmagenta "\<(if|elif|else|while|for|in|repeat|times|forever|pass|skip|stop|function|give|class|extends|try|catch|use|and|or|not)\>"
+color yellow "\<(true|false|null|self|super)\>"
+color yellow "\<[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?\>"
+color brightgreen ""([^"\\]|\\.)*""
+color brightgreen "'([^'\\]|\\.)*'"
+# {name} inside a string is interpolation (maps like {a: 1} contain ':' and are not matched)
+# "/n/" is a newline inside strings
+color brightmagenta "/n/"
+color brightyellow "\{[A-Za-z_][]A-Za-z0-9_.' +*/%[()-]*\}"
+color brightblack "//.*"
+color brightblack start="/\*" end="\*/"

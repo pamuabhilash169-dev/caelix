@@ -1,0 +1,53 @@
+// an old-style program with block terminators, a loop keyword, a chained condition, 4-space indents, comments and a multi-line literal
+class Counter
+    n = 0
+    function bump()
+        self.n += 1
+        give self.n
+    end
+    function reset()
+    end
+end
+function classify(v)
+    if v < 0
+        give "negative"
+    else if v == 0
+        give "zero"
+    else
+        give "positive"
+    end
+end
+c = Counter()
+c.bump()
+display c.bump(), classify(-3), classify(0), classify(7)
+cfg = {
+    name: "x",
+    items: [1, 2]
+}
+display cfg
+total = 0
+loop
+    total += 5
+    // keep going until 15
+    if total >= 15
+        stop
+    end
+end
+display total
+for i in 1, 3
+    for j in 1, 2
+        if i == 2
+            skip
+        end
+        display i, j
+    end
+end
+try
+    fail "boom"
+catch e
+    display "caught", e
+end
+try
+    display 1
+catch e
+end

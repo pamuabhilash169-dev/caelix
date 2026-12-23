@@ -1,0 +1,3 @@
+Syntax error [25_hint_print.clx:1:1]: unknown command 'print' (did you mean 'display'?)
+    1 | print "hi"
+      | ^

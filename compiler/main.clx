@@ -1,0 +1,159 @@
+// main.clx: the Caelix compiler written in Caelix. Front end (front.clx), C backend (cgen.clx), then the system
+// C compiler, run with system.run. The options are those of `caelix build`.
+//
+//     caelix compiler/main.clx build program.clx -o program
+//     caelix build compiler/main.clx -o caelixc1          # stage 1
+//     ./caelixc1 build compiler/main.clx -o caelixc2      # stage 2
+use front
+use ir
+use cgen
+use native
+use files
+use system
+use core
+
+function usage()
+  say "usage: caelixc [build] <file.clx> [-o program] [--emit-c] [--emit-ir] [--no-opt] [--keep-c] [--native]"
+  system.exit(64)
+
+function die(message, code)
+  say "caelixc: {message}"
+  system.exit(code)
+
+// single-quote for /bin/sh
+function shq(text)
+  give "'" + core.replace(text, "'", "'\\''") + "'"
+
+function env_or(name, other)
+  v = system.getenv(name)
+  if v == null or v == ""
+    give other
+  give v
+
+// the folder with include/caelix.h and libcaelix.a: CAELIX_SDK, next to an installed caelix, or the current folder
+function find_sdk()
+  dirs = []
+  if system.getenv("CAELIX_SDK") != null
+    add(dirs, system.getenv("CAELIX_SDK"))
+  found = core.trim(system.run("command -v caelix 2>/dev/null")["output"])
+  if found != ""
+    bin = core.trim(system.run("dirname " + shq(found))["output"])
+    add(dirs, "{bin}/../share/caelix")
+    add(dirs, bin)
+  add(dirs, ".")
+  add(dirs, env_or("PREFIX", "/usr/local") + "/share/caelix")
+  for dir in dirs
+    if files.exists("{dir}/include/caelix.h")
+      for lib in ["{dir}/lib/libcaelix.a", "{dir}/libcaelix.a"]
+        if files.exists(lib)
+          give {"include": "{dir}/include", "lib": lib}
+  die("cannot find libcaelix.a and include/caelix.h; set CAELIX_SDK to the folder that holds them", 70)
+
+// writes the C file and runs the C compiler on it
+function build(lines, out, keep)
+  sdk = find_sdk()
+  tmp = env_or("TMPDIR", "")
+  if tmp == ""
+    if system.run("test -w /tmp")["code"] == 0
+      tmp = "/tmp"
+    else
+      tmp = env_or("PREFIX", ".") + "/tmp"
+  made = system.run("mktemp -d " + shq("{tmp}/caelix-build-XXXXXX"))
+  if made["code"] != 0
+    die("cannot create a temporary folder in {tmp}", 70)
+  dir = core.trim(made["output"])
+  c_path = "{dir}/program.c"
+  add(lines, "")
+  files.write(c_path, core.join(lines, "\n"))
+  head = env_or("CC", "cc") + " -std=c11 -O2 -w " + env_or("CAELIX_CFLAGS", "")
+  head += " -I" + shq(sdk["include"]) + " " + shq(c_path) + " " + shq(sdk["lib"]) + " -lm -lpthread"
+  tail = " -o " + shq(out) + " 2>&1"
+  result = system.run(head + tail)
+  if result["code"] != 0 and "SSL_" in result["output"]      // libcaelix.a was built with HTTPS
+    result = system.run(head + " -lssl -lcrypto" + tail)
+  if keep
+    say "caelixc: generated C kept in {c_path}"
+  else
+    system.run("rm -rf " + shq(dir))
+  if result["code"] != 0
+    say result["output"]
+    die("the C compiler failed", 70)
+
+// no C compiler: a copy of the caelix runtime with the machine code appended
+function build_native(P, out)
+  runtime = env_or("CAELIX_RUNTIME", core.trim(system.run("command -v caelix")["output"]))
+  if runtime == "" or not files.exists(runtime)
+    die("cannot find the caelix runtime; set CAELIX_RUNTIME to the caelix executable", 70)
+  arch = env_or("CAELIX_ARCH", "")
+  if arch == ""
+    arch = core.trim(system.run("uname -m")["output"])
+  if core.starts_with(arch, "armv7") or arch == "armv8l"
+    arch = "arm"
+  elif arch == "arm64"
+    arch = "aarch64"
+  part = out + ".payload"
+  files.write_bytes(part, native.generate(P, arch))
+  result = system.run("rm -f " + shq(out) + " && cat " + shq(runtime) + " " + shq(part) + " > " + shq(out) + " && chmod +x " + shq(out) + " 2>&1")
+  system.run("rm -f " + shq(part))
+  if result["code"] != 0
+    say result["output"]
+    die("cannot write {out}", 70)
+
+// the output name when there is no -o: the input without its extension
+function default_output(path)
+  if core.ends_with(path, ".clx")
+    give core.slice(path, 0, length(core.bytes(path)) - 4)
+  give path + ".out"
+
+system.set_depth(10000)
+args = system.args()
+input = null
+output = null
+emit_c = false
+emit_ir = false
+keep_c = false
+use_native = false
+optimize = true
+i = 0
+if length(args) > 0
+  if args[0] == "build"
+    i = 1
+while i < length(args)
+  arg = args[i]
+  if arg == "-o" and i + 1 < length(args)
+    i += 1
+    output = args[i]
+  elif arg == "--emit-c" or arg == "-S"
+    emit_c = true
+  elif arg == "--emit-ir"
+    emit_ir = true
+  elif arg == "--native"
+    use_native = true
+  elif arg == "--no-opt"
+    optimize = false
+  elif arg == "--keep-c"
+    keep_c = true
+  elif core.starts_with(arg, "-") or input != null
+    usage()
+  else
+    input = arg
+  i += 1
+if input == null
+  usage()
+if not files.exists(input)
+  die("cannot open '{input}'", 66)
+
+P = front.load_program(input, optimize)
+if emit_ir
+  for line in ir.dump_program(P)
+    say line
+elif emit_c
+  for line in cgen.generate(P)
+    say line
+else
+  if output == null
+    output = default_output(input)
+  if use_native
+    build_native(P, output)
+  else
+    build(cgen.generate(P), output, keep_c)

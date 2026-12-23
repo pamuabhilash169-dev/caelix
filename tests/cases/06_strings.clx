@@ -1,0 +1,16 @@
+name = "ShadowHex"
+display "Hello {name}"
+display "Result: {10 + 20}"
+display "Escaped \{braces\} and \"quotes\"\ttab"
+m = {k: 5}
+display "map: {m['k']} and {length([1, 2])}"
+display "ab" * 3
+display 'single quoted'
+display "Age: " + 14
+n = 5
+display '{"a": 1, "b": [1, 2]}'
+display "{x: 1} and {}"
+display "open { only"
+display "n={n} set {1, 2} sum {n + 1}"
+display "escape \{n\} still works"
+display "{ }"

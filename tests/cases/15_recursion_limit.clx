@@ -1,0 +1,6 @@
+function f(n)
+  give f(n + 1)
+try
+  f(0)
+catch e
+  display e

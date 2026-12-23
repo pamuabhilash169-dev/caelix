@@ -1,0 +1,27 @@
+2 2
+34
+assign: cannot change 'k': it was declared with 'let', so it is read-only (use a plain assignment or 'mut' for a variable you want to change)
+compound: cannot change 'k': it was declared with 'let', so it is read-only (use a plain assignment or 'mut' for a variable you want to change)
+postfix: cannot change 'k': it was declared with 'let', so it is read-only (use a plain assignment or 'mut' for a variable you want to change)
+34
+[10, 3, 3, 4]
+inner 99
+outer 0
+sq 1
+loop let is read-only
+sq 4
+loop let is read-only
+sq 9
+loop let is read-only
+closure: cannot change 'limit': it was declared with 'let', so it is read-only (use a plain assignment or 'mut' for a variable you want to change)
+1 2
+inner function: cannot change 'fixed': it was declared with 'let', so it is read-only (use a plain assignment or 'mut' for a variable you want to change)
+1
+late: cannot change 'late': it was declared with 'let', so it is read-only (use a plain assignment or 'mut' for a variable you want to change)
+5
+variable 'bad' is declared as Int but was given a String
+3
+5 5 16
+10 20 2
+0 1 2
+6 4

@@ -1,0 +1,18 @@
+include README.md LICENSE CHANGELOG.md Makefile clxpm
+recursive-include src *.c
+recursive-include include *.h
+recursive-include tools *.c *.py
+recursive-include stdlib *.clx
+recursive-include compiler *.clx
+recursive-include docs *.md
+recursive-include examples *.clx
+recursive-include editor *
+recursive-include tests *
+recursive-include python *.py
+prune tests/__pycache__
+global-exclude *.o
+include FILES
+include tools/check_tree.sh
+include tools/build_openssl.sh
+include tools/build_android_wheel.sh
+include tools/https_check.clx

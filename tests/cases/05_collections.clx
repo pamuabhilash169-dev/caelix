@@ -1,0 +1,23 @@
+fruits = ["Apple", "Mango", "Banana"]
+display fruits[0], fruits[-1]
+add fruits, "Orange"
+remove fruits, "Apple"
+display length(fruits)
+display fruits
+fruits[0] = "Kiwi"
+display fruits
+player = {
+    name: "Alex",
+    health: 100,
+    level: 5
+}
+display player.name
+display player.health
+player.health -= 10
+player["level"] += 1
+display player
+display keys(player), has(player, "name"), has(player, "zzz")
+display type(1), type(1.5), type("a"), type(true), type(null), type([]), type({})
+display number("42") + 1, number("2.5"), string(7) + "!"
+nested = {list: [1, 2, {a: 1}]}
+display nested.list[2].a

@@ -1,0 +1,108 @@
+// mut is optional: these are the same
+mut a = 1
+b = 1
+a = a + 1
+b = b + 1
+say a, b
+
+// let: a read-only variable. Changing it is an error, whichever way you try
+let k = 34
+say k
+try
+  k = 5
+catch e
+  say "assign:", e
+try
+  k += 1
+catch e
+  say "compound:", e
+try
+  k++
+catch e
+  say "postfix:", e
+say k
+
+// the contents of a let list can still change: only the name is fixed
+let items = [1, 2, 3]
+items[0] = 10
+add(items, 4)
+items[1]++
+say items
+
+// a let in an inner scope shadows; it does not touch the outer variable
+count = 0
+if true
+  let count = 99
+  say "inner", count
+say "outer", count
+count++
+
+// let inside loops: each iteration gets a fresh one
+for i in 1, 3
+  let sq = i * i
+  say "sq", sq
+  try
+    sq = 0
+  catch e
+    say "loop let is read-only"
+
+// functions and closures see the read-only flag
+let limit = 10
+function over()
+  limit = 11
+try
+  over()
+catch e
+  say "closure:", e
+function make()
+  let fixed = 5
+  total = 0
+  function add_one()
+    total += 1
+    give total
+  function bad()
+    fixed = 6
+  give [add_one, bad]
+pair = make()
+say pair[0](), pair[0]()
+try
+  pair[1]()
+catch e
+  say "inner function:", e
+
+// a variable defined with let later than a function that assigns it
+function early()
+  late = 1
+  give late
+say early()
+let late = 5
+try
+  early()
+catch e
+  say "late:", e
+say late
+
+// typed let
+let n: Int = 3
+try
+  let bad: Int = "x"
+catch e
+  say e
+say n
+
+// postfix and prefix-free expression forms
+x = 5
+y = x++
+z = x-- + 10
+say x, y, z
+list = [10, 20, 30]
+idx = 0
+say list[idx++], list[idx++], idx
+class Counter
+  n = 0
+  function tick()
+    give self.n++
+c = Counter()
+say c.tick(), c.tick(), c.n
+w = 3
+say w++ * 2, w

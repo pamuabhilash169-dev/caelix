@@ -1,0 +1,21 @@
+{
+  "name": "caelix",
+  "displayName": "Caelix",
+  "description": "Syntax highlighting for the Caelix language (.clx)",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{
+      "id": "caelix",
+      "aliases": ["Caelix", "caelix"],
+      "extensions": [".clx"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "caelix",
+      "scopeName": "source.caelix",
+      "path": "./syntaxes/caelix.tmLanguage.json"
+    }]
+  }
+}

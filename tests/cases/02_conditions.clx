@@ -1,0 +1,16 @@
+function describe(age)
+  if age >= 18
+    display "Adult"
+  elif age >= 13
+    display "Teenager"
+  else
+    display "Child"
+describe(30)
+describe(14)
+describe(5)
+x = 5
+if x > 1 and not x > 10
+  display "between"
+if x == 1 or x == 5
+  if x == 5
+    display "nested ok"

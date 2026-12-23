@@ -1,0 +1,3 @@
+Syntax error [38_error_too_deep.clx:2:1]: indented too far: use exactly 2 spaces more than the line above (expected 2, found 4)
+    2 |     display "four spaces"
+      | ^

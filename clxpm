@@ -1,0 +1,195 @@
+#!/bin/sh
+# clxpm - Caelix Package Manager
+#
+#   clxpm create <name>             scaffold a new package/project directory
+#   clxpm install <dir>             install a local package directory into ./clx_modules
+#   clxpm install <name>[@version]  install from the registry in $CLXPM_REGISTRY
+#   clxpm remove <name>             remove an installed package
+#   clxpm update [name]             re-install from the recorded sources (registry: latest version)
+#   clxpm list                      list installed packages
+#   clxpm pack <dir> [outdir]       build registry files (default outdir: registry_out)
+#
+# A package is a directory containing main.clx and caelix.json ({"name": ..., "version": ...}).
+# `use <name>` loads clx_modules/<name>/main.clx.
+#
+# Registry = any static file server (http://, https:// or file://) laid out as
+#   <registry>/<name>/latest              text file holding the latest version
+#   <registry>/<name>/<version>.tar.gz    package archive (root contains main.clx)
+#   <registry>/<name>/<version>.tar.gz.sha256   checksum (verified when present)
+# `clxpm pack` produces exactly this layout; upload the output directory to any static host.
+# Downloads use curl or wget (https works through them; Caelix's own http module is plain HTTP only).
+
+MODS=clx_modules
+LOCK=clxpm.lock
+TAB=$(printf '\t')
+
+die() { echo "clxpm: $*" >&2; exit 1; }
+
+pkg_field() {   # pkg_field <dir> <field>
+    [ -f "$1/caelix.json" ] || return 0
+    sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1/caelix.json" | head -n 1
+}
+
+valid_name() { case "$1" in ''|*[!A-Za-z0-9_]*|[0-9]*) return 1;; esac; return 0; }
+valid_version() { case "$1" in ''|*[!A-Za-z0-9._-]*) return 1;; esac; return 0; }
+
+reserved() {
+    case "$1" in math|files|time|system|json|http|database|network|core|date) return 0;; esac
+    return 1
+}
+
+fetch() {   # fetch <url> <dest>
+    case "$1" in
+        file://*) cp "${1#file://}" "$2" 2>/dev/null ;;
+        http://*|https://*)
+            if command -v curl >/dev/null 2>&1; then curl -fsSL --max-time 60 -o "$2" "$1" 2>/dev/null
+            elif command -v wget >/dev/null 2>&1; then wget -q -T 60 -O "$2" "$1" 2>/dev/null
+            else die "downloading needs curl or wget"; fi ;;
+        *) die "unsupported registry URL '$1' (use http://, https:// or file://)" ;;
+    esac
+}
+
+sha256_of() {   # prints the hash of a file, or returns 1 if no tool
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+    else return 1; fi
+}
+
+record() {  # record <name> <source> <version>
+    touch "$LOCK"
+    grep -v "^$1$TAB" "$LOCK" > "$LOCK.tmp"; mv "$LOCK.tmp" "$LOCK"
+    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$LOCK"
+}
+
+place() {   # place <dir> <name>   copy a validated package into clx_modules
+    mkdir -p "$MODS"
+    rm -rf "$MODS/$2"
+    cp -R "$1" "$MODS/$2" || die "copy failed"
+}
+
+do_install_local() {  # do_install_local <dir>
+    src=$1
+    [ -d "$src" ] || die "'$src' is not a directory (for registry installs set CLXPM_REGISTRY and use a package name)"
+    [ -f "$src/main.clx" ] || die "'$src' has no main.clx"
+    src=$(cd "$src" && pwd)
+    name=$(pkg_field "$src" name)
+    [ -n "$name" ] || name=$(basename "$src")
+    valid_name "$name" || die "invalid package name '$name' (letters, digits, underscore; cannot start with a digit)"
+    reserved "$name" && die "'$name' is a reserved built-in module name"
+    place "$src" "$name"
+    ver=$(pkg_field "$src" version)
+    record "$name" "$src" "$ver"
+    echo "installed $name${ver:+ $ver}"
+}
+
+do_install_registry() {  # do_install_registry <name> [version]
+    name=$1; ver=$2
+    [ -n "$CLXPM_REGISTRY" ] || die "'$name' is not a directory and CLXPM_REGISTRY is not set"
+    valid_name "$name" || die "invalid package name '$name'"
+    reserved "$name" && die "'$name' is a reserved built-in module name"
+    reg=${CLXPM_REGISTRY%/}
+    tmp=$(mktemp -d) || die "cannot create a temp directory"
+    if [ -z "$ver" ]; then
+        fetch "$reg/$name/latest" "$tmp/latest" || { rm -rf "$tmp"; die "package '$name' not found in registry $reg"; }
+        ver=$(tr -d ' \r\n' < "$tmp/latest")
+    fi
+    valid_version "$ver" || { rm -rf "$tmp"; die "invalid version '$ver'"; }
+    fetch "$reg/$name/$ver.tar.gz" "$tmp/pkg.tar.gz" || { rm -rf "$tmp"; die "$name $ver not found in registry $reg"; }
+    if fetch "$reg/$name/$ver.tar.gz.sha256" "$tmp/pkg.sha256"; then
+        want=$(cut -d' ' -f1 < "$tmp/pkg.sha256" | tr -d ' \r\n')
+        if got=$(sha256_of "$tmp/pkg.tar.gz"); then
+            [ "$got" = "$want" ] || { rm -rf "$tmp"; die "checksum mismatch for $name $ver (expected $want, got $got)"; }
+        else echo "clxpm: warning: no sha256 tool available; checksum not verified" >&2; fi
+    else
+        echo "clxpm: warning: registry published no checksum for $name $ver" >&2
+    fi
+    # refuse absolute paths and '..' components before extracting anything
+    if ! tar -tzf "$tmp/pkg.tar.gz" > "$tmp/list" 2>/dev/null; then rm -rf "$tmp"; die "$name $ver is not a valid archive"; fi
+    if grep -qE '(^/|(^|/)\.\.(/|$))' "$tmp/list"; then rm -rf "$tmp"; die "archive for $name $ver contains unsafe paths"; fi
+    mkdir "$tmp/x" && tar -xzf "$tmp/pkg.tar.gz" -C "$tmp/x" || { rm -rf "$tmp"; die "extraction failed"; }
+    [ -f "$tmp/x/main.clx" ] || { rm -rf "$tmp"; die "archive for $name $ver has no main.clx at its root"; }
+    pname=$(pkg_field "$tmp/x" name)
+    [ "$pname" = "$name" ] || { rm -rf "$tmp"; die "archive declares name '$pname', expected '$name'"; }
+    place "$tmp/x" "$name"
+    record "$name" "registry:$reg" "$ver"
+    rm -rf "$tmp"
+    echo "installed $name $ver (registry)"
+}
+
+cmd=$1
+[ $# -gt 0 ] && shift
+case "$cmd" in
+create)
+    [ -n "$1" ] || die "usage: clxpm create <name>"
+    valid_name "$1" || die "invalid project name '$1' (letters, digits, underscore; cannot start with a digit)"
+    [ -e "$1" ] && die "'$1' already exists"
+    mkdir -p "$1" || exit 1
+    printf '{\n  "name": "%s",\n  "version": "0.1.0"\n}\n' "$1" > "$1/caelix.json"
+    printf '// %s\nfunction hello()\n  display "Hello from %s"\n\nhello()\n' "$1" "$1" > "$1/main.clx"
+    echo "created $1/ (run it with: caelix $1/main.clx)"
+    ;;
+install)
+    [ -n "$1" ] || die "usage: clxpm install <package-directory | name[@version]>"
+    if [ -d "$1" ]; then do_install_local "$1"
+    else
+        case "$1" in
+            *@*) do_install_registry "${1%%@*}" "${1#*@}" ;;
+            *)   do_install_registry "$1" "" ;;
+        esac
+    fi
+    ;;
+remove)
+    [ -n "$1" ] || die "usage: clxpm remove <name>"
+    valid_name "$1" || die "invalid package name '$1'"
+    [ -d "$MODS/$1" ] || die "package '$1' is not installed"
+    rm -rf "$MODS/$1"
+    [ -f "$LOCK" ] && { grep -v "^$1$TAB" "$LOCK" > "$LOCK.tmp"; mv "$LOCK.tmp" "$LOCK"; }
+    echo "removed $1"
+    ;;
+update)
+    [ -f "$LOCK" ] || die "nothing installed"
+    n=0
+    cp "$LOCK" "$LOCK.snapshot"
+    while IFS="$TAB" read -r name src ver; do
+        [ -n "$name" ] || continue
+        if [ -n "$1" ] && [ "$1" != "$name" ]; then continue; fi
+        case "$src" in
+            registry:*) CLXPM_REGISTRY=${src#registry:} do_install_registry "$name" ""; n=$((n+1)) ;;
+            *) if [ -d "$src" ]; then do_install_local "$src"; n=$((n+1)); else echo "skipped $name: source '$src' is gone" >&2; fi ;;
+        esac
+    done < "$LOCK.snapshot"
+    rm -f "$LOCK.snapshot"
+    if [ "$n" -eq 0 ] && [ -n "$1" ]; then die "no installed package named '$1'"; fi
+    ;;
+list)
+    [ -f "$LOCK" ] && [ -s "$LOCK" ] || { echo "no packages installed"; exit 0; }
+    while IFS="$TAB" read -r name src ver; do
+        [ -n "$name" ] || continue
+        case "$src" in registry:*) from="registry ${src#registry:}";; *) from="from $src";; esac
+        printf '%s %s  (%s)\n' "$name" "${ver:--}" "$from"
+    done < "$LOCK"
+    ;;
+pack)
+    [ -n "$1" ] || die "usage: clxpm pack <package-directory> [outdir]"
+    dir=$1; out=${2:-registry_out}
+    [ -f "$dir/main.clx" ] || die "'$dir' has no main.clx"
+    name=$(pkg_field "$dir" name); ver=$(pkg_field "$dir" version)
+    [ -n "$name" ] && [ -n "$ver" ] || die "'$dir/caelix.json' must define \"name\" and \"version\""
+    valid_name "$name" || die "invalid package name '$name'"
+    reserved "$name" && die "'$name' is a reserved built-in module name"
+    valid_version "$ver" || die "invalid version '$ver' (letters, digits, '.', '_' and '-' only)"
+    mkdir -p "$out/$name" || exit 1
+    tar -czf "$out/$name/$ver.tar.gz" -C "$dir" . || die "tar failed"
+    if h=$(sha256_of "$out/$name/$ver.tar.gz"); then
+        printf '%s  %s.tar.gz\n' "$h" "$ver" > "$out/$name/$ver.tar.gz.sha256"
+    else echo "clxpm: warning: no sha256 tool; checksum not written" >&2; fi
+    printf '%s\n' "$ver" > "$out/$name/latest"
+    echo "packed $name $ver -> $out/$name/ (upload '$out' to your registry host)"
+    ;;
+-h|--help|help|'')
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+*)
+    die "unknown command '$cmd' (try: clxpm help)"
+    ;;
+esac

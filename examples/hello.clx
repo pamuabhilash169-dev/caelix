@@ -1,0 +1,3 @@
+display "Hello, World!"
+name = ask "Enter your name: "
+display "Welcome {name}"

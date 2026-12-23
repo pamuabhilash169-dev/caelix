@@ -1,0 +1,26 @@
+Name:
+Nick:
+String Pamu String Zed
+Age:
+Int 15 Int -7
+Price:
+Float 19.99 Float 7.0 Float -250.0
+[true, false, true, false, true, false]
+Paren prompt
+Pamu?
+pp1 pp2 third
+ask (int): "abc" is not a whole number (for example 42 or -7)
+ask (int): "12.5" is not a whole number (for example 42 or -7)
+ask (int): "" is not a whole number (for example 42 or -7)
+ask (int): "99999999999999999999" is too large for an Int
+ask (float): "1.2.3" is not a number (for example 3.14, -2 or 1e3)
+ask (float): "nan" is not a number (for example 3.14, -2 or 1e3)
+ask (float): "inf" is not a number (for example 3.14, -2 or 1e3)
+ask (float): "0x10" is not a number (for example 3.14, -2 or 1e3)
+ask (float): "1e999" is too large for a Float
+ask (float): "" is not a number (for example 3.14, -2 or 1e3)
+ask (bool): "maybe" is not a valid yes/no answer (accepted: true, false, yes, no, y, n, 1, 0, on, off)
+ask (bool): "" is not a valid yes/no answer (accepted: true, false, yes, no, y, n, 1, 0, on, off)
+ask (int): no input available (end of input reached)
+Really? ask (bool): no input available (end of input reached)
+more? Null null

@@ -1,0 +1,248 @@
+// Caelix showcase: algorithms, closures, classes, errors, JSON.
+// Run with:  caelix showcase.clx
+use math
+use json
+
+display "=== 1. Primes (sieve of Eratosthenes) ==="
+function primes_upto(n)
+  flags = []
+  for i in 0, n
+    add flags, true
+  flags[0] = false
+  flags[1] = false
+  for i in 2, n
+    if i * i > n
+      stop
+    if flags[i]
+      for j in i * i, n, i
+        flags[j] = false
+  result = []
+  for i in 0, n
+    if flags[i]
+      add result, i
+  give result
+primes = primes_upto(60)
+display primes
+display "count:", length(primes)
+
+display ""
+display "=== 2. Quicksort (recursive) ==="
+function quicksort(items)
+  if length(items) <= 1
+    give items
+  pivot = items[0]
+  left = []
+  right = []
+  for i in 1, length(items) - 1
+    if items[i] < pivot
+      add left, items[i]
+    else
+      add right, items[i]
+  give quicksort(left) + [pivot] + quicksort(right)
+display quicksort([42, 7, 19, 3, 88, 23, 7, 1, 56])
+display quicksort(["pear", "apple", "mango", "banana"])
+
+display ""
+display "=== 3. Memoized Fibonacci (closure + map) ==="
+function make_fib()
+  cache = {}
+  function fib(n)
+    if n < 2
+      give n
+    key = string(n)
+    if has(cache, key)
+      give cache[key]
+    value = fib(n - 1) + fib(n - 2)
+    cache[key] = value
+    give value
+  give fib
+fib = make_fib()
+display "fib(10) =", fib(10)
+display "fib(80) =", fib(80)
+
+display ""
+display "=== 4. Bank account (class, errors, history) ==="
+class Account
+  owner = "nobody"
+  balance = 0
+  history = []
+
+  function init(owner, opening)
+    self.owner = owner
+    self.balance = opening
+    self.history = []
+    add self.history, "open: {opening}"
+
+  function deposit(amount)
+    if amount <= 0
+      fail "deposit must be positive"
+    self.balance += amount
+    add self.history, "deposit: {amount}"
+
+  function withdraw(amount)
+    if amount > self.balance
+      fail "insufficient funds: balance {self.balance}, needed {amount}"
+    self.balance -= amount
+    add self.history, "withdraw: {amount}"
+
+acct = Account("Pamu", 100)
+acct.deposit(50)
+try
+  acct.withdraw(500)
+catch err
+  display "caught:", err
+try
+  acct.deposit(-5)
+catch err
+  display "caught:", err
+acct.withdraw(30)
+display acct.owner, "has", acct.balance
+for entry in acct.history
+  display "  -", entry
+
+display ""
+display "=== 5. Word frequency (strings + maps) ==="
+function word_counts(text)
+  counts = {}
+  word = ""
+  text = text + " "
+  for ch in text
+    if ch == " " or ch == "," or ch == "."
+      if word != ""
+        if has(counts, word)
+          counts[word] += 1
+        else
+          counts[word] = 1
+        word = ""
+    else
+      word += ch
+  give counts
+counts = word_counts("the cat and the dog and the bird.")
+for w in keys(counts)
+  display w, "#" * counts[w]
+
+display ""
+display "=== 6. Matrix multiplication (nested lists) ==="
+function matmul(a, b)
+  rows = length(a)
+  cols = length(b[0])
+  inner = length(b)
+  out = []
+  for i in 0, rows - 1
+    row = []
+    for j in 0, cols - 1
+      total = 0
+      for k in 0, inner - 1
+        total += a[i][k] * b[k][j]
+      add row, total
+    add out, row
+  give out
+display matmul([[1, 2], [3, 4]], [[5, 6], [7, 8]])
+
+display ""
+display "=== 7. RPN calculator ==="
+function drop_last(items)
+  out = []
+  for i in 0, length(items) - 2
+    add out, items[i]
+  give out
+
+function rpn(expr)
+  stack = []
+  token = ""
+  a = 0
+  b = 0
+  r = 0
+  expr = expr + " "
+  for ch in expr
+    if ch != " "
+      token += ch
+    elif token != ""
+      if has(["+", "-", "*", "/"], token)
+        b = stack[-1]
+        stack = drop_last(stack)
+        a = stack[-1]
+        stack = drop_last(stack)
+        if token == "+"
+          r = a + b
+        elif token == "-"
+          r = a - b
+        elif token == "*"
+          r = a * b
+        else
+          r = a / b
+        add stack, r
+      else
+        add stack, number(token)
+      token = ""
+  give stack[0]
+display "3 4 + 2 *       =", rpn("3 4 + 2 *")
+display "10 2 8 * + 3 - =", rpn("10 2 8 * + 3 -")
+display "20 4 /          =", rpn("20 4 /")
+try
+  rpn("1 +")
+catch err
+  display "bad expression:", err
+
+display ""
+display "=== 8. Collatz (while + math) ==="
+function collatz_len(n)
+  steps = 1
+  while n != 1
+    if n % 2 == 0
+      n = math.floor(n / 2)
+    else
+      n = 3 * n + 1
+    steps += 1
+  give steps
+best = 0
+best_n = 0
+for n in 1, 30
+  size = collatz_len(n)
+  if size > best
+    best = size
+    best_n = n
+display "longest chain for n <= 30: n =", best_n, "with", best, "terms"
+
+display ""
+display "=== 9. Closures, loop, skip, stop ==="
+function make_counter(step)
+  count = 0
+  function tick()
+    count += step
+    give count
+  give tick
+by2 = make_counter(2)
+by5 = make_counter(5)
+by2()
+by2()
+by5()
+display "counters:", by2(), by5()
+n = 0
+forever
+  n += 1
+  if n % 2 == 0
+    skip
+  if n > 9
+    stop
+  display "odd:", n
+
+display ""
+display "=== 10. JSON round trip + report ==="
+data = {name: "Caelix", version: 1.0, tags: ["fast", "small"], nested: {ok: true, none: null}}
+text = json.stringify(data)
+display text
+back = json.parse(text)
+display back.nested.ok, back.tags[1], "equal:", back == data
+
+sales = {north: 12, south: 7, east: 15, west: 4}
+total = 0
+for region in keys(sales)
+  total += sales[region]
+for region in keys(sales)
+  share = math.round(sales[region] * 100 / total)
+  display region, "#" * sales[region], "{share}%"
+
+checks: Int = 0
+display ""
+display "done. total sales: {total}, typed var: {checks}"

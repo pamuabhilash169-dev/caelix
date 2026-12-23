@@ -1,0 +1,4 @@
+name = "ada"
+say capitalize;reverse(name) $ 2
+total $= 3
+say uppercase("x")

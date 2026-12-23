@@ -1,0 +1,3 @@
+Syntax error [14_error_else_if.clx:3:6]: 'else if' is not supported; use 'elif'
+    3 | else if 2 == 2
+      |      ^

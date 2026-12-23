@@ -1,0 +1,534 @@
+// cgen.clx: the C backend, in Caelix (a port of src/cgen.c). It turns the IR (ir.clx) into one C file that is
+// compiled and linked with libcaelix.a. generate(P) returns the lines that `caelix build --emit-c` prints.
+// P also needs "src" (the program text) and, for every module, {"name", "path", "src", "fn"} (see front.clx).
+// Note: `{` in a C string literal is written \{ so that Caelix does not interpolate it.
+use core
+
+VERSION = "3.10.0"      // must match CAELIX_VERSION in include/caelix.h
+BS = core.chr(92)
+DQ = core.chr(34)
+DIGITS = "0123456789abcdef"
+
+// ---- C string literals
+ESC = []
+for k in 0, 255
+  if k == 34 or k == 92
+    add(ESC, BS + core.chr(k))
+  elif k == 10
+    add(ESC, BS + "n")
+  elif k == 13
+    add(ESC, BS + "r")
+  elif k == 9
+    add(ESC, BS + "t")
+  elif k < 32 or k >= 127
+    add(ESC, BS + "{k $ 64}{(k $ 8) % 8}{k % 8}")
+  elif k == 63                       // no trigraphs
+    add(ESC, BS + "?")
+  else
+    add(ESC, core.chr(k))
+
+function cstr(text)
+  parts = [DQ]
+  if text != null
+    for b in core.bytes(text)
+      add(parts, ESC[b])
+  add(parts, DQ)
+  give core.join(parts, "")
+
+// a program text as one C string literal per source line
+function source_literal(out, text)
+  part = [DQ]
+  for b in core.bytes(text)
+    add(part, ESC[b])
+    if b == 10
+      add(part, DQ)
+      add(out, core.join(part, ""))
+      part = [DQ]
+  if length(part) > 1
+    add(part, DQ)
+    add(out, core.join(part, ""))
+
+// FNV-1a, 32 bits (vy_name_hash in src/runtime.c)
+function name_hash(name)
+  h = 2166136261
+  for b in core.bytes(name)
+    h = ((h ^ b) * 16777619) & 4294967295
+  give h
+
+// a double as printf("%a") writes it (glibc and bionic)
+function hexfloat(v)
+  if v != v
+    give "__builtin_nan(" + DQ + DQ + ")"
+  sign = ""
+  shown = "{v}"
+  if v < 0 or core.starts_with(shown, "-")
+    sign = "-"
+    v = 0.0 - v
+  if v == 0
+    give sign + "0x0p+0"
+  if v - v != 0
+    give sign + "__builtin_inf()"
+  e = 0
+  while v >= 2.0
+    v = v / 2.0
+    e += 1
+  while v < 1.0 and e > -1022
+    v = v * 2.0
+    e -= 1
+  lead = "0"
+  if v >= 1.0
+    lead = "1"
+    v = v - 1.0
+  digits = ""
+  while v > 0.0
+    v = v * 16.0
+    d = 0
+    while v >= 1.0
+      v = v - 1.0
+      d += 1
+    digits += DIGITS[d]
+  if digits != ""
+    digits = "." + digits
+  plus = ""
+  if e >= 0
+    plus = "+"
+  give "{sign}0x{lead}{digits}p{plus}{e}"
+
+TOKENS = ["T_PLUS", "T_MINUS", "T_STAR", "T_SLASH", "T_PERCENT", "T_DOLLAR", "T_POW", "T_EQ", "T_NE", "T_GT", "T_LT", "T_GE", "T_LE", "T_AMP", "T_PIPE", "T_CARET", "T_SHL", "T_SHR", "T_IN", "T_NOT"]
+FAST = {"T_PLUS": "vyc_add", "T_MINUS": "vyc_sub", "T_STAR": "vyc_mul", "T_LT": "vyc_lt", "T_GT": "vyc_gt", "T_LE": "vyc_le", "T_GE": "vyc_ge", "T_EQ": "vyc_eq", "T_NE": "vyc_ne", "T_PERCENT": "vyc_mod"}
+SIGS = ["SIG_NONE", "SIG_STOP", "SIG_SKIP", "SIG_GIVE"]      // indexed by the signal number
+
+// the environment `depth` frames above the innermost one at an instruction
+function envx(ev, depth)
+  s = "env"
+  if ev >= 0
+    s = "e{ev}"
+  i = 0
+  while i < depth and length(s) + 10 < 256
+    s += "->parent"
+    i += 1
+  give s
+
+function ro_check(x, slot, line, name)
+  give "if ({x}->ro && {x}->ro[{slot}]) vyc_immutable({line}, {name}); "
+
+function gen_load(o, x, ev, d, line)
+  cands = x["cands"]
+  n = length(cands)
+  dyn = (x["flags"] & 1) != 0
+  if n == 1 and not dyn
+    env = envx(ev, cands[0][0])
+    slot = cands[0][1]
+    add(o, "  r{d} = {env}->vals[{slot}];")
+    give null
+  add(o, "  \{")
+  k = 0
+  for c in cands
+    env = envx(ev, c[0])
+    slot = c[1]
+    add(o, "    r{d} = {env}->vals[{slot}];")
+    if k < n - 1 or dyn
+      add(o, "    if (r{d}.t == V_UNSET) \{")
+    k += 1
+  if dyn
+    env = envx(ev, 0)
+    name = cstr(x["s"])
+    h = name_hash(x["s"])
+    cur = 0
+    if (x["flags"] & 2) != 0
+      cur = 1
+    add(o, "    r{d} = vyc_load_dyn({env}, {name}, {h}u, {line}, {cur});")
+  closes = n - 1
+  if dyn
+    closes = n
+  for j in 1, closes
+    if closes > 0
+      add(o, "    }")
+  add(o, "  }")
+
+function gen_store(o, x, ev, a, line)
+  cands = x["cands"]
+  name = cstr(x["s"])
+  if length(cands) == 0
+    add(o, "  rt_error({line}, \"cannot assign to the built-in name '%s' with an operator assignment\", {name});")
+    give null
+  first = envx(ev, cands[0][0])
+  slot0 = cands[0][1]
+  if length(cands) == 1
+    if cands[0][2] != 0
+      check = ro_check(first, slot0, line, name)
+      add(o, "  " + core.slice(check, 0, length(check) - 1))
+    add(o, "  {first}->vals[{slot0}] = r{a};")
+    give null
+  // the first candidate that holds a variable receives the value; when none does, the first one creates it
+  text = "  "
+  for c in cands
+    env = envx(ev, c[0])
+    slot = c[1]
+    text += "if ({env}->vals[{slot}].t != V_UNSET) \{ "
+    if c[2] != 0
+      text += ro_check(env, slot, line, name)
+    text += "{env}->vals[{slot}] = r{a}; } else "
+  add(o, text + "{first}->vals[{slot0}] = r{a};")
+
+function gen_call(o, x, d, a, line)
+  args = x["args"]
+  n = length(args)
+  size = n
+  if n == 0
+    size = 1
+  text = "  \{ Value av[{size}]"
+  if n > 0
+    regs = []
+    for r in args
+      add(regs, "r{r}")
+    text += " = \{" + core.join(regs, ", ") + "}"
+  add(o, text + "; r{d} = vyc_call(r{a}, {n}, av, {line}); }")
+
+function gen_inst(o, x)
+  op = x["op"]
+  d = x["d"]
+  a = x["a"]
+  b = x["b"]
+  c = x["c"]
+  i = x["i"]
+  s = x["s"]
+  ev = x["ev"]
+  line = x["line"]
+  if op == "nop" or op == "dspbegin"
+    give null
+  if op == "cint"
+    add(o, "  r{d} = vyc_mkint({i}LL);")
+  elif op == "cflt"
+    f = hexfloat(x["f"])
+    add(o, "  r{d} = v_float({f});")
+  elif op == "cstr"
+    lit = cstr(s)
+    add(o, "  r{d} = v_str(vy_strdup({lit}));")
+  elif op == "cbool"
+    truth = "false"
+    if i != 0
+      truth = "true"
+    add(o, "  r{d} = vyc_mkbool({truth});")
+  elif op == "cnull"
+    add(o, "  r{d} = v_null();")
+  elif op == "mov"
+    add(o, "  r{d} = r{a};")
+  elif op == "load"
+    gen_load(o, x, ev, d, line)
+  elif op == "loaddyn"
+    env = envx(ev, 0)
+    name = cstr(s)
+    h = name_hash(s)
+    add(o, "  r{d} = vyc_ident_h({env}, {name}, {h}u, {line});")
+  elif op == "store"
+    gen_store(o, x, ev, a, line)
+  elif op == "set"
+    env = envx(ev, x["ref"][0])
+    slot = x["ref"][1]
+    add(o, "  {env}->vals[{slot}] = r{a};")
+    if (x["flags"] & 4) != 0
+      add(o, "  vyc_set_ro({env}, {slot});")
+  elif op == "unset"
+    env = envx(ev, x["ref"][0])
+    slot = x["ref"][1]
+    add(o, "  {env}->vals[{slot}].t = V_UNSET;")
+  elif op == "typed"
+    type_name = cstr(s)
+    var = cstr(x["s2"])
+    add(o, "  r{d} = vyc_apply_type({type_name}, r{a}, {var}, {line});")
+  elif op == "bin"
+    t = x["tok"]
+    if t in FAST
+      fast = FAST[t]
+      add(o, "  r{d} = {fast}(r{a}, r{b}, {line});")
+    elif t in TOKENS
+      add(o, "  r{d} = rt_binary({t}, r{a}, r{b}, {line});")
+    else
+      fail "cgen: unknown binary operator {t} (line {line})"
+  elif op == "un"
+    if x["tok"] == "T_NOT"
+      add(o, "  r{d} = vyc_mkbool(!vyc_truthy(r{a}));")
+    elif x["tok"] == "T_TILDE"
+      add(o, "  r{d} = rt_bitnot(r{a}, {line});")
+    else
+      add(o, "  r{d} = rt_negate(r{a}, {line});")
+  elif op == "truthy"
+    add(o, "  r{d} = vyc_mkbool(vyc_truthy(r{a}));")
+  elif op == "strop"
+    name = cstr(s)
+    add(o, "  r{d} = rt_string_op({name}, r{a}, {line});")
+  elif op == "list"
+    add(o, "  r{d} = v_list(list_new()); root_push(r{d});")
+  elif op == "listadd"
+    add(o, "  list_push(r{d}.as.list, r{a});")
+  elif op == "map"
+    add(o, "  r{d} = v_map(map_new()); root_push(r{d});")
+  elif op == "mapset"
+    name = cstr(s)
+    add(o, "  map_set(r{d}.as.map, {name}, r{a});")
+  elif op == "index"
+    add(o, "  r{d} = rt_index_get(r{a}, r{b}, {line});")
+  elif op == "setindex"
+    add(o, "  rt_index_set(r{a}, r{b}, r{c}, {line});")
+  elif op == "member"
+    name = cstr(s)
+    add(o, "  r{d} = vyc_member(r{a}, {name}, {line});")
+  elif op == "setmember"
+    name = cstr(s)
+    add(o, "  vyc_set_member(r{a}, {name}, r{b}, {line});")
+  elif op == "super"
+    env = envx(ev, 0)
+    name = cstr(s)
+    add(o, "  r{d} = vyc_super_member({env}, {name}, {line});")
+  elif op == "bufbegin"
+    add(o, "  vyc_buf_init(&b{i});")
+  elif op == "buflit"
+    lit = cstr(s)
+    add(o, "  vyc_buf_lit(&b{i}, {lit});")
+  elif op == "bufval"
+    add(o, "  vyc_buf_val(&b{i}, r{a});")
+  elif op == "bufend"
+    add(o, "  r{d} = vyc_buf_done(&b{i});")
+  elif op == "ask"
+    prompt = "NULL"
+    if a >= 0
+      prompt = "&r{a}"
+    kind = "NULL"
+    if s != null
+      kind = cstr(s)
+    add(o, "  r{d} = vyc_ask({prompt}, {kind}, {line});")
+  elif op == "errmsg"
+    add(o, "  r{d} = v_str(vy_strdup(vy_err_msg));")
+  elif op == "echo"
+    add(o, "  if (vy_echo_hook) vy_echo_hook(r{a});")
+  elif op == "call"
+    gen_call(o, x, d, a, line)
+  elif op == "dsppart"
+    add(o, "  dp{i}[{b}] = value_to_string(r{a}, false);")
+  elif op == "dspend"
+    sep = "NULL"
+    if a >= 0
+      sep = "&r{a}"
+    add(o, "  vyc_display(dp{i}, {c}, {sep}, {line});")
+  elif op == "deffunc" or op == "defclass"
+    here = envx(ev, 0)
+    target = envx(ev, x["ref"][0])
+    slot = x["ref"][1]
+    if op == "deffunc"
+      add(o, "  vyc_define_func({here}, {target}, {slot}, vd[{i}]);")
+    else
+      base = "NULL"
+      if s != null
+        base = cstr(s)
+      add(o, "  vyc_define_class({here}, {target}, {slot}, vd[{i}], {base}, {line});")
+  elif op == "use"
+    env = envx(ev, x["ref"][0])
+    slot = x["ref"][1]
+    name = cstr(s)
+    add(o, "  {env}->vals[{slot}] = vyc_load_module({name}, {line});")
+  elif op == "label"
+    add(o, " L{i}:;")
+  elif op == "jmp"
+    add(o, "  goto L{i};")
+  elif op == "br"
+    add(o, "  if (vyc_truthy(r{a})) goto L{i}; else goto L{b};")
+  elif op == "setret"
+    value = "v_null()"
+    if a >= 0
+      value = "r{a}"
+    add(o, "  vyc_set_ret({value});")
+  elif op == "return"
+    sig = SIGS[i]
+    add(o, "  return {sig};")
+  elif op == "try"
+    env = envx(ev, 0)
+    add(o, "  \{ ErrCtx ctx; Sig s_; vyc_ctx_init(&ctx); vy_err_top = &ctx;")
+    add(o, "    if (setjmp(ctx.jb) == 0) \{ s_ = vyf_{a}({env}); vy_err_top = ctx.prev; }")
+    add(o, "    else \{ vyc_ctx_unwind(&ctx); s_ = vyf_{b}({env}); }")
+    add(o, "    r{d} = vyc_mkint((long long)s_); }")
+  elif op == "brsig"
+    add(o, "  switch ((int)r{d}.as.i) \{ case SIG_GIVE: goto L{a}; case SIG_STOP: goto L{b}; case SIG_SKIP: goto L{c}; default: break; }")
+  elif op == "rngchk"
+    add(o, "  vyc_rngchk(r{a}, r{b}, r{c}, {i}, {line});")
+  elif op == "rngtest"
+    add(o, "  r{d} = vyc_rngtest(r{a}, r{b}, r{c});")
+  elif op == "rngstep"
+    add(o, "  if (!vyc_rngstep(&r{a}, r{c})) goto L{i};")
+  elif op == "iterchk"
+    add(o, "  r{d} = vyc_iterchk(r{a}, {line});")
+  elif op == "iternext"
+    add(o, "  if (!vyc_iternext(&r{d}, r{a}, &r{b}, r{c})) goto L{i};")
+  elif op == "repchk"
+    add(o, "  vyc_repchk(r{a}, {line});")
+  elif op == "envpush"
+    env = envx(ev, 0)
+    fid = x["frame"]["id"]
+    add(o, "  e{i} = vyc_frame_new({env}, &fr_{fid});")
+  elif op == "envpop"
+    add(o, "  env_release(e{i});")
+  elif op == "rootmark"
+    add(o, "  m{i} = root_top();")
+  elif op == "rootpush"
+    add(o, "  root_push(r{a});")
+  elif op == "rootrestore"
+    add(o, "  root_restore(m{i});")
+  elif op == "safepoint"
+    add(o, "  vyc_safepoint();   /* line {line} */")
+  elif op == "retv"
+    add(o, "  return r{a};")
+  else
+    fail "cgen: unknown instruction {op} (line {line})"
+
+// "  <type> r0, r1, ...;"
+function declare_all(o, head, prefix, n)
+  if n > 0
+    names = []
+    for i in 0, n - 1
+      add(names, "{prefix}{i}")
+    add(o, "  {head}" + core.join(names, ", ") + ";")
+
+function result_type(f)
+  if f["kind"] == "field"
+    give "Value"
+  give "Sig"
+
+function gen_func(o, f)
+  rt = result_type(f)
+  id = f["id"]
+  add(o, "static {rt} vyf_{id}(Env *env) \{")
+  declare_all(o, "Value ", "r", f["nregs"])
+  declare_all(o, "Env ", "*e", f["nenvs"])
+  declare_all(o, "int ", "m", f["nmarks"])
+  nbufs = f["nbufs"]
+  if nbufs > 0
+    for i in 0, nbufs - 1
+      add(o, "  VycBuf b{i};")
+  for x in f["code"]
+    if x["op"] == "dspbegin"
+      i = x["i"]
+      size = x["c"]
+      if size == 0
+        size = 1
+      add(o, "  char *dp{i}[{size}];")
+  add(o, "  (void)env;")
+  for x in f["code"]
+    gen_inst(o, x)
+  if f["kind"] == "field"
+    add(o, "  return v_null();")
+  else
+    add(o, "  return SIG_NONE;")
+  add(o, "}")
+  add(o, "")
+
+// "a, b, c", or "0" for an empty C initializer
+function initializer(items)
+  if length(items) == 0
+    give "0"
+  give core.join(items, ", ")
+
+function gen_frame(o, fr)
+  id = fr["id"]
+  n = fr["n"]
+  np = fr["nparams"]
+  names = []
+  hashes = []
+  for nm in fr["names"]
+    add(names, cstr(nm))
+    h = name_hash(nm)
+    add(hashes, "{h}u")
+  slots = []
+  for p in fr["pslots"]
+    add(slots, "{p}")
+  self_slot = fr["self_slot"]
+  cls_slot = fr["cls_slot"]
+  add(o, "static const char *const frn_{id}[] = \{" + initializer(names) + "};")
+  add(o, "static const unsigned frh_{id}[] = \{" + initializer(hashes) + "};")
+  add(o, "static const int frp_{id}[] = \{" + initializer(slots) + "};")
+  add(o, "static const VycFrame fr_{id} = \{{n}, frn_{id}, frh_{id}, {np}, frp_{id}, {self_slot}, {cls_slot}};")
+
+function gen_decl(o, P, d, k)
+  name = cstr(d["name"])
+  if d["kind"] == "func"
+    params = []
+    for p in d["params"]
+      add(params, cstr(p))
+    np = length(params)
+    file = cstr(d["file"])
+    line = d["line"]
+    fnid = d["fn"]
+    frid = P["fns"][fnid]["frame"]["id"]
+    add(o, "  \{ static const char *pn[] = \{" + initializer(params) + "}; vd[{k}] = vyc_decl_func({name}, {file}, {line}, {np}, pn, vyf_{fnid}, &fr_{frid}); }")
+  elif d["kind"] == "field"
+    type_name = "NULL"
+    if d["type"] != null
+      type_name = cstr(d["type"])
+    line = d["line"]
+    fnid = d["fn"]
+    add(o, "  vd[{k}] = vyc_decl_field({name}, {type_name}, {line}, vyf_{fnid});")
+  else
+    items = d["items"]
+    n = length(items)
+    size = n
+    if n == 0
+      size = 1
+    text = "  \{ Node *it[{size}]; "
+    j = 0
+    for it in items
+      text += "it[{j}] = vd[{it}]; "
+      j += 1
+    line = d["line"]
+    add(o, text + "vd[{k}] = vyc_decl_class({name}, {line}, {n}, it); }")
+
+function generate(P)
+  o = []
+  add(o, "/* Generated by `caelix build` (Caelix {VERSION}). Do not edit. */")
+  add(o, "#include \"caelix.h\"")
+  add(o, "")
+  add(o, "static const char vy_source[] =")
+  source_literal(o, P["src"])
+  add(o, ";")
+  add(o, "")
+  m = 0
+  for mod in P["mods"]
+    add(o, "static const char vms_{m}[] =")
+    source_literal(o, mod["src"])
+    add(o, ";")
+    m += 1
+  for fr in P["frames"]
+    gen_frame(o, fr)
+  nd = length(P["decls"])
+  if nd == 0
+    nd = 1
+  add(o, "")
+  add(o, "static Node *vd[{nd}];")
+  add(o, "")
+  for f in P["fns"]
+    rt = result_type(f)
+    id = f["id"]
+    add(o, "static {rt} vyf_{id}(Env *env);")
+  add(o, "")
+  for f in P["fns"]
+    gen_func(o, f)
+  add(o, "static void vy_setup(void) \{")
+  k = 0
+  for d in P["decls"]
+    gen_decl(o, P, d, k)
+    k += 1
+  m = 0
+  for mod in P["mods"]
+    name = cstr(mod["name"])
+    path = cstr(mod["path"])
+    fnid = mod["fn"]
+    frid = P["fns"][fnid]["frame"]["id"]
+    add(o, "  vyc_register_module({name}, {path}, vms_{m}, vyf_{fnid}, &fr_{frid});")
+    m += 1
+  add(o, "}")
+  add(o, "")
+  main_id = P["main_fn"]
+  frid = P["fns"][main_id]["frame"]["id"]
+  file = cstr(P["file"])
+  add(o, "int main(int argc, char **argv) \{")
+  add(o, "  return vyc_run(argc, argv, {file}, vy_source, vy_setup, vyf_{main_id}, &fr_{frid});")
+  add(o, "}")
+  give o

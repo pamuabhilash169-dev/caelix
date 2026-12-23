@@ -1,0 +1,195 @@
+// native.clx: the native backend. Turns the IR (ir.clx) straight into x86-64, ARM64 or ARMv7 machine code: no C compiler,
+// assembler or linker. Each instruction becomes a call of the runtime's function for its opcode (src/vm.c)
+// with the instruction's number; jumps and branches are real machine jumps. The result is appended to a copy of `caelix`
+// (the runtime), which loads it at start (src/native.c).
+use core
+
+function le32(out, v)
+  add(out, v & 255)
+  add(out, (v >> 8) & 255)
+  add(out, (v >> 16) & 255)
+  add(out, (v >> 24) & 255)
+
+function emit_bytes(out, list)
+  for b in list
+    add(out, b)
+
+// ---- x86-64 (System V): rbx holds the frame pointer
+function x86_prologue(o)
+  emit_bytes(o, [0x53, 0x48, 0x89, 0xFB])                 // push rbx; mov rbx, rdi
+
+function x86_step(o, index)
+  emit_bytes(o, [0x48, 0x89, 0xDF, 0xBE])                 // mov rdi, rbx; mov esi, index
+  le32(o, index)
+  emit_bytes(o, [0x48, 0x8B, 0x03, 0xFF, 0x90])           // mov rax, [rbx]; call [rax + index * 8]
+  le32(o, index * 8)
+
+function x86_epilogue(o)
+  emit_bytes(o, [0x5B, 0xC3])                             // pop rbx; ret
+
+// ---- ARM64 (AAPCS64): x19 holds the frame pointer
+function arm_prologue(o)
+  le32(o, 0xA9BE7BFD)      // stp x29, x30, [sp, #-32]!
+  le32(o, 0x910003FD)      // mov x29, sp
+  le32(o, 0xF9000BF3)      // str x19, [sp, #16]
+  le32(o, 0xAA0003F3)      // mov x19, x0
+
+function arm_step(o, index)
+  le32(o, 0xAA1303E0)                                     // mov x0, x19
+  le32(o, 0x52800001 | ((index & 65535) << 5))            // movz w1, #low
+  le32(o, 0x72A00001 | (((index >> 16) & 65535) << 5))    // movk w1, #high, lsl #16
+  le32(o, 0xF9400270)                                     // ldr x16, [x19]
+  le32(o, 0x52800011 | ((index & 65535) << 5))            // movz w17, #low
+  le32(o, 0x72A00011 | (((index >> 16) & 65535) << 5))    // movk w17, #high, lsl #16
+  le32(o, 0xF8717A10)                                     // ldr x16, [x16, x17, lsl #3]
+  le32(o, 0xD63F0200)                                     // blr x16
+
+function arm_epilogue(o)
+  le32(o, 0xF9400BF3)      // ldr x19, [sp, #16]
+  le32(o, 0xA8C27BFD)      // ldp x29, x30, [sp], #32
+  le32(o, 0xD65F03C0)      // ret
+
+// ---- ARMv7 (32-bit, AAPCS), A32 instructions: r4 holds the frame pointer. The code starts at even addresses, so the
+// runtime's (usually Thumb) code switches instruction sets on call and return by itself (blx, pop {pc}).
+function v7_prologue(o)
+  le32(o, 0xE92D4010)      // push {r4, lr}       (the stack stays 8-byte aligned)
+  le32(o, 0xE1A04000)      // mov r4, r0
+
+// movw / movt: put a 32-bit number into register rd, 16 bits at a time
+function v7_load(o, rd, value)
+  low = value & 65535
+  high = (value >> 16) & 65535
+  le32(o, 0xE3000000 | ((low >> 12) << 16) | (rd << 12) | (low & 4095))
+  le32(o, 0xE3400000 | ((high >> 12) << 16) | (rd << 12) | (high & 4095))
+
+function v7_step(o, index)
+  le32(o, 0xE1A00004)      // mov r0, r4
+  v7_load(o, 1, index)     // r1 = index
+  le32(o, 0xE594C000)      // ldr r12, [r4]           (the step table)
+  le32(o, 0xE79CC101)      // ldr r12, [r12, r1, lsl #2]
+  le32(o, 0xE12FFF3C)      // blx r12
+
+function v7_epilogue(o)
+  le32(o, 0xE8BD8010)      // pop {r4, pc}
+
+// a jump to a label, filled in when every label's address is known; when = 0: always, else only if step returned `when`
+function jump(o, fixups, arch, when, label)
+  if arch == "x86_64"
+    if when == 0
+      add(o, 0xE9)
+    else
+      emit_bytes(o, [0x83, 0xF8, when, 0x0F, 0x84])       // cmp eax, when; je
+    add(fixups, [length(o), label])
+    le32(o, 0)
+  elif arch == "arm"
+    if when != 0
+      le32(o, 0xE3500000 | when)                          // cmp r0, #when
+      le32(o, 0x1A000000)                                 // bne over the next instruction
+    add(fixups, [length(o), label])
+    le32(o, 0xEA000000)                                   // b
+  else
+    if when != 0
+      le32(o, 0x7100001F | (when << 10))                  // cmp w0, #when
+      le32(o, 0x54000041)                                 // b.ne over the next instruction
+    add(fixups, [length(o), label])
+    le32(o, 0x14000000)                                   // b
+
+function patch(o, arch, fixups, labels)
+  for f in fixups
+    at = f[0]
+    target = labels["{f[1]}"]
+    word = 0
+    if arch == "x86_64"
+      word = (target - (at + 4)) & 4294967295
+    elif arch == "arm"
+      word = 0xEA000000 | (((target - (at + 8)) >> 2) & 16777215)     // pc reads 8 bytes ahead
+    else
+      word = 0x14000000 | (((target - at) >> 2) & 67108863)
+    o[at] = word & 255
+    o[at + 1] = (word >> 8) & 255
+    o[at + 2] = (word >> 16) & 255
+    o[at + 3] = (word >> 24) & 255
+
+function gen_func(o, arch, f)
+  labels = {}
+  fixups = []
+  if arch == "x86_64"
+    x86_prologue(o)
+  elif arch == "arm"
+    v7_prologue(o)
+  else
+    arm_prologue(o)
+  index = 0
+  for x in f["code"]
+    op = x["op"]
+    if op == "label"
+      i = x["i"]
+      labels["{i}"] = length(o)
+    elif op == "jmp"
+      jump(o, fixups, arch, 0, x["i"])
+    elif op != "nop"
+      if arch == "x86_64"
+        x86_step(o, index)
+      elif arch == "arm"
+        v7_step(o, index)
+      else
+        arm_step(o, index)
+      if op == "br"
+        jump(o, fixups, arch, 1, x["i"])
+        jump(o, fixups, arch, 0, x["b"])
+      elif op == "brsig"
+        jump(o, fixups, arch, 1, x["a"])
+        jump(o, fixups, arch, 2, x["b"])
+        jump(o, fixups, arch, 3, x["c"])
+      elif op == "rngstep" or op == "iternext"
+        jump(o, fixups, arch, 1, x["i"])
+      elif op == "return" or op == "retv"
+        jump(o, fixups, arch, 0, "end")
+    index += 1
+  labels["end"] = length(o)
+  if arch == "x86_64"
+    x86_epilogue(o)
+  elif arch == "arm"
+    v7_epilogue(o)
+  else
+    arm_epilogue(o)
+  patch(o, arch, fixups, labels)
+
+function put_str(out, text)
+  data = core.bytes(text)
+  le32(out, length(data))
+  emit_bytes(out, data)
+
+// the payload (bytes) that follows the runtime in the executable; arch is "x86_64", "aarch64" or "arm"
+function generate(P, arch)
+  if arch != "x86_64" and arch != "aarch64" and arch != "arm"
+    fail "native: unsupported processor '{arch}' (x86_64, aarch64 and arm only)"
+  code = []
+  table = []
+  for f in P["fns"]
+    add(table, [length(f["code"]), length(code)])
+    gen_func(code, arch, f)
+  out = []
+  id = 1
+  if arch == "aarch64"
+    id = 2
+  elif arch == "arm"
+    id = 3
+  le32(out, id)
+  put_str(out, P["file"])
+  put_str(out, P["src"])
+  le32(out, length(P["mods"]))
+  for m in P["mods"]
+    put_str(out, m["name"])
+    put_str(out, m["path"])
+    put_str(out, m["src"])
+  le32(out, length(table))
+  for t in table
+    le32(out, t[0])
+    le32(out, t[1])
+  le32(out, length(code))
+  emit_bytes(out, code)
+  size = length(out)
+  le32(out, size)
+  emit_bytes(out, core.bytes("CLXNAT2\n"))
+  give out

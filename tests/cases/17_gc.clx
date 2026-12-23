@@ -1,0 +1,57 @@
+use system
+// Lots of garbage: should not accumulate.
+for i in 1, 100000
+  t = "item " + i
+  l = [t, t + "x", {k: t}]
+display system.gc() < 100
+
+// Data that must survive collections.
+keep = []
+for i in 1, 500
+  add keep, {id: i, name: "n{i}"}
+  junk = "x" * 50
+system.gc()
+display length(keep), keep[499].name, keep[0]
+
+// Closures, classes and instances survive.
+function make()
+  c = ["a"]
+  function f()
+    add c, "b"
+    give c
+  give f
+fn = make()
+for i in 1, 3000
+  tmp = [i, i]
+system.gc()
+display fn()
+
+class Box
+  items = []
+  function put(x)
+    add self.items, x
+b = Box()
+for i in 1, 5
+  b.put("v{i}" + string(i))
+  system.gc()
+display b.items
+
+// Temporaries held in expressions while nested calls collect.
+function churn()
+  for i in 1, 200
+    z = "z" * 20
+  system.gc()
+  give "mid"
+display "start-" + churn() + "-" + churn() + "-end"
+display [churn(), "x" + churn(), {a: churn()}]
+
+// Errors inside try unwind cleanly.
+r = ""
+for i in 1, 50
+  try
+    q = ["e", i]
+    fail "boom {i}"
+  catch e
+    r = e
+system.gc()
+display r

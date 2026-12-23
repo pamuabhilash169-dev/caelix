@@ -1,0 +1,30 @@
+try
+  read "no_such_file.txt"
+catch error
+  display "caught:", error
+try
+  display 1 / 0
+catch e
+  display e
+try
+  display undefined_thing
+catch e
+  display e
+try
+  fail "custom failure"
+catch e
+  display e
+function boom()
+  give [1, 2][5]
+try
+  boom()
+catch e
+  display e
+display "still running"
+x: Int = 5
+y: Float = 3
+display x, y
+try
+  z: String = 5
+catch e
+  display e

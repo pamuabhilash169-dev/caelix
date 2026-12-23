@@ -1,0 +1,34 @@
+use date
+t = date.make_utc(2024, 2, 29, 12, 30, 45)
+display t
+display date.parts_utc(t)
+display date.format_utc(t, "%Y-%m-%d %H:%M:%S"), "|", date.format_utc(t, "%A, %d %B %Y"), "|", date.format_utc(0, "%a %b %e")
+display date.parse_utc("2024-03-01 08:15", "%Y-%m-%d %H:%M"), date.parse_utc("1999-12-31", "%Y-%m-%d")
+display date.add_utc(t, "months", 12), date.format_utc(date.add_utc(date.make_utc(2024, 1, 31), "months", 1), "%F")
+display date.format_utc(date.add_utc(t, "days", 1), "%F"), date.format_utc(date.add_utc(t, "years", -1), "%F")
+display date.format_utc(date.add_utc(t, "hours", 36), "%F %T"), date.format_utc(date.add_utc(t, "weeks", 2), "%F")
+display date.diff_utc(date.make_utc(2024, 1, 1), date.make_utc(2024, 3, 1), "days")
+display date.diff_utc(date.make_utc(2020, 1, 31), date.make_utc(2024, 1, 30), "years"), date.diff_utc(date.make_utc(2024, 1, 31), date.make_utc(2024, 4, 1), "months")
+display date.diff_utc(t, date.add_utc(t, "hours", 3), "minutes"), date.diff_utc(t, date.add_utc(t, "days", -2), "days")
+display date.is_leap(1900), date.is_leap(2000), date.is_leap(2024), date.days_in_month(2023, 2), date.days_in_month(2024, 2)
+// local functions: the test runner sets TZ=UTC so they match the UTC results
+display date.make(2024, 2, 29, 12, 30, 45) == t, date.format(t, "%H:%M"), date.parts(t).weekday_name
+display type(date.now()), date.today().year >= 2024
+for case in [1, 2, 3, 4, 5, 6, 7]
+  try
+    if case == 1
+      date.make_utc(2023, 2, 29)
+    elif case == 2
+      date.make_utc(2023, 13, 1)
+    elif case == 3
+      date.parse_utc("not a date", "%Y-%m-%d")
+    elif case == 4
+      date.parse_utc("2023-02-31", "%Y-%m-%d")
+    elif case == 5
+      date.add_utc(t, "fortnights", 1)
+    elif case == 6
+      date.format_utc("x", "%Y")
+    else
+      date.make_utc(2020, 1)
+  catch e
+    display e

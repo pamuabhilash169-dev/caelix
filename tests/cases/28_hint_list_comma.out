@@ -1,0 +1,3 @@
+Syntax error [28_hint_list_comma.clx:1:12]: expected ']' but found '2' (did you forget a comma?)
+    1 | items = [1 2]
+      |            ^

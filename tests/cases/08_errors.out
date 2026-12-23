@@ -1,0 +1,8 @@
+caught: cannot open 'no_such_file.txt': No such file or directory
+division by zero
+undefined variable 'undefined_thing'
+custom failure
+index 5 out of range (length 2)
+still running
+5 3.0
+variable 'z' is declared as String but was given a Int

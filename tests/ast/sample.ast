@@ -1,0 +1,24 @@
+N_BLOCK @1
+  N_ASSIGN @1 type="Int" let op=T_ASSIGN
+    a: N_IDENT @1 name="k"
+    b: N_INT @1 value=5
+  N_DISPLAY @2
+    N_BINARY @2 op=T_PLUS
+      a: N_POSTFIX @2 op=T_INC
+        a: N_IDENT @2 name="k"
+      b: N_INT @2 value=1
+  N_FUNC @3 name="f" params=[a b]
+    d: N_BLOCK @3
+      N_GIVE @4
+        a: N_BINARY @4 op=T_STAR
+          a: N_IDENT @4 name="a"
+          b: N_IDENT @4 name="b"
+  N_FOR_RANGE @5 name="i"
+    a: N_INT @5 value=1
+    b: N_INT @5 value=3
+    d: N_BLOCK @5
+      N_DISPLAY @6
+        N_CALL @6
+          a: N_IDENT @6 name="f"
+          N_IDENT @6 name="i"
+          N_INT @6 value=2

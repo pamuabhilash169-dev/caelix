@@ -1,0 +1,16 @@
+N_BLOCK @1
+  N_ASSIGN @1 op=T_ASSIGN
+    a: N_IDENT @1 name="name"
+    b: N_STR @1 name="ada"
+  N_DISPLAY @2
+    N_BINARY @2 op=T_DOLLAR
+      a: N_STROP @2 name="capitalize"
+        a: N_STROP @2 name="reverse"
+          a: N_IDENT @2 name="name"
+      b: N_INT @2 value=2
+  N_ASSIGN @3 op=T_DOLLAR_EQ
+    a: N_IDENT @3 name="total"
+    b: N_INT @3 value=3
+  N_DISPLAY @4
+    N_STROP @4 name="uppercase"
+      a: N_STR @4 name="x"

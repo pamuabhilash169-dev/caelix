@@ -1,0 +1,1105 @@
+// lower.clx: the resolver and the lowering from the syntax tree to the IR, written in Caelix (a port of src/lower.c).
+//
+//     P = lower.lower_program(tree, file, modules)       // modules: a list of {"name", "path", "prog"}
+//     ir.dump_program(P)
+//
+// The scoping rules, the two analysis passes and the numbering of registers, labels, frames, functions and
+// declarations are those of the C version, so the IR is identical. See the long comment at the top of src/lower.c
+// and docs/IR.md. Scopes are kept in the list SCOPES and referred to by their number ("id"), -1 meaning none:
+// two scopes with the same variables must not compare equal.
+use core
+use ir
+
+NO_SITE = -1             // an identifier use with no scope known to hold it
+DYN_SITE = -2            // an identifier looked up by name at run time (class field initializers)
+IRF_DYN = 1
+IRF_CUR = 2
+IRF_LET = 4
+SIG_NONE = 0
+SIG_STOP = 1
+SIG_SKIP = 2
+SIG_GIVE = 3
+
+SCOPES = []
+
+// ------------------------------------------------------------------------------------------ scopes
+function scope_new(parent, kind)
+  s = {"id": length(SCOPES), "parent": parent, "kind": kind, "method": false, "names": [], "d1": [], "lets": [], "frame": null, "ev": 0}
+  add(SCOPES, s)
+  give s
+
+function slot_of(S, name)
+  idx = 0
+  for nm in S["names"]
+    if nm == name
+      give idx
+    idx += 1
+  give -1
+
+function declare(S, name)
+  if slot_of(S, name) < 0
+    add(S["names"], name)
+
+function declare_let(S, name)
+  if not (name in S["lets"])
+    add(S["lets"], name)
+
+function has_let(S, name)
+  give name in S["lets"]
+
+function materialized(S)
+  give S["kind"] != "SC_BLOCK" or length(S["names"]) > 0
+
+// ------------------------------------------------------------------------------------------ analysis
+// facts: [scope id, name] pairs, "this name is definitely assigned in that scope here" (pass 2 only)
+function fact_add(A, sid, name)
+  if A["run"] == 2
+    add(A["facts"], [sid, name])
+
+function fact_find(A, name)
+  if A["run"] != 2
+    give -1
+  i = length(A["facts"]) - 1
+  while i >= 0
+    if A["facts"][i][1] == name
+      give A["facts"][i][0]
+    i -= 1
+  give -1
+
+function facts_restore(A, mark)
+  while length(A["facts"]) > mark
+    core.pop(A["facts"])
+
+// could a scope above S (in pass 1's superset) hold `name`?
+function d1_other(S, name)
+  t = S["parent"]
+  while t != -1
+    T = SCOPES[t]
+    if name in T["d1"]
+      give true
+    t = T["parent"]
+  give false
+
+function scope_for(A, n, parent, kind)
+  if A["run"] == 1
+    s = scope_new(parent, kind)
+    n["scope"] = s["id"]
+    give s
+  s = SCOPES[n["scope"]]
+  s["names"] = []
+  s["lets"] = []
+  give s
+
+function an_expr(A, S, n, dyn)
+  if n == null
+    give null
+  kind = n["kind"]
+  if kind == "N_IDENT"
+    if dyn
+      n["aux"] = DYN_SITE
+    elif A["run"] == 2
+      n["aux"] = fact_find(A, n["name"])
+    else
+      n["aux"] = NO_SITE
+    give null
+  if kind == "N_MEMBER" and n["a"] != null and n["a"]["kind"] == "N_IDENT" and n["a"]["name"] == "super"
+    give null
+  an_expr(A, S, n["a"], dyn)
+  an_expr(A, S, n["b"], dyn)
+  an_expr(A, S, n["c"], dyn)
+  an_expr(A, S, n["d"], dyn)
+  for item in n["items"]
+    an_expr(A, S, item, dyn)
+  give null
+
+function an_block(A, S, blk)
+  for stmt in blk["items"]
+    an_stmt(A, S, stmt)
+
+function an_function(A, S, fn, method)
+  mark = length(A["facts"])
+  F = scope_for(A, fn, S["id"], "SC_FUNC")
+  F["method"] = method
+  for p in fn["params"]
+    declare(F, p)
+    fact_add(A, F["id"], p)
+  if method
+    declare(F, "self")
+    declare(F, "__class__")
+  an_block(A, F, fn["d"])
+  facts_restore(A, mark)
+
+function an_iteration(A, S, body, var)
+  mark = length(A["facts"])
+  B = scope_for(A, body, S["id"], "SC_BLOCK")
+  if var != null
+    declare(B, var)
+    fact_add(A, B["id"], var)
+  an_block(A, B, body)
+  facts_restore(A, mark)
+
+function an_stmt(A, S, n)
+  kind = n["kind"]
+  if kind == "N_EXPR" or kind == "N_GIVE"
+    an_expr(A, S, n["a"], false)
+  elif kind == "N_DISPLAY"
+    for item in n["items"]
+      an_expr(A, S, item, false)
+    an_expr(A, S, n["a"], false)
+  elif kind == "N_ASSIGN"
+    tg = n["a"]
+    if tg["kind"] == "N_IDENT"
+      an_expr(A, S, n["b"], false)
+      def = fact_find(A, tg["name"])
+      tg["aux"] = def
+      if n["op"] == "T_ASSIGN"                   // `x += 1` needs an existing x: it declares nothing
+        if n["tname"] != null or n["i"] != 0
+          declare(S, tg["name"])
+          fact_add(A, S["id"], tg["name"])
+          if n["i"] != 0
+            declare_let(S, tg["name"])
+        elif def < 0
+          declare(S, tg["name"])
+          if A["run"] == 2 and not d1_other(S, tg["name"])
+            fact_add(A, S["id"], tg["name"])
+    else
+      an_expr(A, S, tg["a"], false)
+      an_expr(A, S, tg["b"], false)
+      an_expr(A, S, n["b"], false)
+  elif kind == "N_BLOCK"
+    mark = length(A["facts"])
+    B = scope_for(A, n, S["id"], "SC_BLOCK")
+    an_block(A, B, n)
+    facts_restore(A, mark)
+  elif kind == "N_IF"
+    an_expr(A, S, n["a"], false)
+    an_iteration(A, S, n["b"], null)
+    if n["c"] != null
+      mark = length(A["facts"])
+      an_stmt(A, S, n["c"])
+      facts_restore(A, mark)
+  elif kind == "N_WHILE"
+    an_expr(A, S, n["a"], false)
+    an_iteration(A, S, n["d"], null)
+  elif kind == "N_LOOP"
+    an_iteration(A, S, n["d"], null)
+  elif kind == "N_REPEAT"
+    an_expr(A, S, n["a"], false)
+    an_iteration(A, S, n["d"], null)
+  elif kind == "N_FOR_RANGE"
+    an_expr(A, S, n["a"], false)
+    an_expr(A, S, n["b"], false)
+    an_expr(A, S, n["c"], false)
+    an_iteration(A, S, n["d"], n["name"])
+  elif kind == "N_FOR_EACH"
+    an_expr(A, S, n["a"], false)
+    an_iteration(A, S, n["d"], n["name"])
+  elif kind == "N_TRY"
+    an_iteration(A, S, n["a"], null)
+    an_iteration(A, S, n["b"], n["name"])
+  elif kind == "N_FUNC"
+    declare(S, n["name"])
+    fact_add(A, S["id"], n["name"])               // a call can only happen after this ran
+    an_function(A, S, n, false)
+  elif kind == "N_CLASS"
+    declare(S, n["name"])
+    fact_add(A, S["id"], n["name"])
+    for m in n["items"]
+      if m["kind"] == "N_FUNC"
+        an_function(A, S, m, true)
+      elif m["kind"] == "N_ASSIGN"
+        an_expr(A, S, m["b"], true)
+  elif kind == "N_USE"
+    declare(S, n["name"])
+    fact_add(A, S["id"], n["name"])
+
+function analyze(prog)
+  first = length(SCOPES)
+  M = scope_new(-1, "SC_MODULE")
+  prog["scope"] = M["id"]
+  A = {"run": 1, "facts": []}
+  an_block(A, M, prog)
+  i = first                                      // pass 1's answer, kept as the oracle for pass 2
+  while i < length(SCOPES)
+    SCOPES[i]["d1"] = core.copy(SCOPES[i]["names"])
+    i += 1
+  A["run"] = 2
+  M["names"] = []
+  M["lets"] = []
+  an_block(A, M, prog)
+
+// ------------------------------------------------------------------------------------------ lowering
+// L is the lowering state of one IR function: P, fn, scope (id), base (id), cur_ev, dyn, loops
+function new_lo(P, fn, scope, dyn)
+  give {"P": P, "fn": fn, "scope": scope, "base": scope, "cur_ev": -1, "dyn": dyn, "loops": []}
+
+function emit(L, op, line)
+  x = ir.inst(op, line, L["cur_ev"])
+  add(L["fn"]["code"], x)
+  give x
+
+function place(L, label, line)
+  x = emit(L, "label", line)
+  x["i"] = label
+
+function jump(L, label, line)
+  x = emit(L, "jmp", line)
+  x["i"] = label
+
+function has_call(n)
+  if n == null
+    give false
+  if n["kind"] == "N_CALL"
+    give true
+  if has_call(n["a"]) or has_call(n["b"]) or has_call(n["c"]) or has_call(n["d"])
+    give true
+  for item in n["items"]
+    if has_call(item)
+      give true
+  give false
+
+function compound_op(op)
+  if op == "T_PLUS_EQ"
+    give "T_PLUS"
+  if op == "T_MINUS_EQ"
+    give "T_MINUS"
+  if op == "T_STAR_EQ"
+    give "T_STAR"
+  if op == "T_DOLLAR_EQ"
+    give "T_DOLLAR"
+  give "T_SLASH"
+
+function frame_of(L, S)
+  if S["frame"] == null
+    S["frame"] = ir.new_frame(L["P"], S["names"], 0, [], -1, -1)
+  give S["frame"]
+
+// entering a scope that has variables: a new frame
+function enter(L, B, line)
+  saved = {"scope": L["scope"], "ev": L["cur_ev"], "pushed": false}
+  if materialized(B)
+    ev = L["fn"]["nenvs"]
+    L["fn"]["nenvs"] = ev + 1
+    x = emit(L, "envpush", line)
+    x["i"] = ev
+    x["frame"] = frame_of(L, B)
+    B["ev"] = ev
+    L["cur_ev"] = ev
+    saved["pushed"] = true
+  L["scope"] = B["id"]
+  give saved
+
+function leave(L, saved, line)
+  if saved["pushed"]
+    x = emit(L, "envpop", line)
+    x["i"] = L["cur_ev"]
+  L["scope"] = saved["scope"]
+  L["cur_ev"] = saved["ev"]
+
+// releases the frames of the scopes between the current one and `until` (exclusive): used before jumping out
+function pops_until(L, until, line)
+  t = L["scope"]
+  while t != -1 and t != until
+    T = SCOPES[t]
+    if T["kind"] == "SC_BLOCK" and materialized(T)
+      x = emit(L, "envpop", line)
+      x["i"] = T["ev"]
+    t = T["parent"]
+
+// the candidates for `name` seen from scope sid, innermost first, ending at `def` (a scope known to hold it)
+function cands_for(sid, name, def)
+  out = []
+  hops = 0
+  t = sid
+  while t != -1
+    T = SCOPES[t]
+    next = T["parent"]
+    if materialized(T)
+      idx = slot_of(T, name)
+      if idx >= 0 and length(out) < 64
+        ro = 0
+        if has_let(T, name)
+          ro = 1
+        add(out, [hops, idx, ro])
+        if t == def
+          stop
+      hops += 1
+    t = next
+  give out
+
+function lo_load(L, id_node, flags)
+  line = id_node["line"]
+  d = ir.new_reg(L["fn"])
+  name = id_node["name"]
+  if L["dyn"] or id_node["aux"] == DYN_SITE
+    x = emit(L, "loaddyn", line)
+    x["d"] = d
+    x["s"] = name
+    give d
+  def = id_node["aux"]
+  refs = cands_for(L["scope"], name, def)
+  if length(refs) == 0
+    x = emit(L, "loaddyn", line)
+    x["d"] = d
+    x["s"] = name
+    give d
+  x = emit(L, "load", line)
+  x["d"] = d
+  x["s"] = name
+  x["flags"] = flags
+  if def < 0
+    x["flags"] = flags | IRF_DYN
+  x["cands"] = refs
+  give d
+
+function konst(L, op, line, i)
+  d = ir.new_reg(L["fn"])
+  x = emit(L, op, line)
+  x["d"] = d
+  x["i"] = i
+  give d
+
+function root_guard_begin(L, line, reg)
+  mark = L["fn"]["nmarks"]
+  L["fn"]["nmarks"] = mark + 1
+  m = emit(L, "rootmark", line)
+  m["i"] = mark
+  p = emit(L, "rootpush", line)
+  p["a"] = reg
+  give mark
+
+function root_guard_end(L, line, mark)
+  r = emit(L, "rootrestore", line)
+  r["i"] = mark
+
+function lo_expr(L, n)
+  line = n["line"]
+  kind = n["kind"]
+  fn = L["fn"]
+  if kind == "N_INT"
+    give konst(L, "cint", line, n["i"])
+  if kind == "N_FLOAT"
+    d = ir.new_reg(fn)
+    x = emit(L, "cflt", line)
+    x["d"] = d
+    x["f"] = n["f"]
+    give d
+  if kind == "N_STR"
+    d = ir.new_reg(fn)
+    x = emit(L, "cstr", line)
+    x["d"] = d
+    x["s"] = n["name"]
+    give d
+  if kind == "N_BOOL"
+    v = 0
+    if n["i"] != 0
+      v = 1
+    give konst(L, "cbool", line, v)
+  if kind == "N_NULL"
+    give konst(L, "cnull", line, 0)
+  if kind == "N_INTERP"
+    id = fn["nbufs"]
+    fn["nbufs"] = id + 1
+    b = emit(L, "bufbegin", line)
+    b["i"] = id
+    for part in n["items"]
+      if part["kind"] == "N_STR"
+        lit = emit(L, "buflit", line)
+        lit["i"] = id
+        lit["s"] = part["name"]
+      else
+        r = lo_expr(L, part)
+        v = emit(L, "bufval", line)
+        v["i"] = id
+        v["a"] = r
+    d = ir.new_reg(fn)
+    e = emit(L, "bufend", line)
+    e["d"] = d
+    e["i"] = id
+    give d
+  if kind == "N_IDENT"
+    give lo_load(L, n, 0)
+  if kind == "N_LIST" or kind == "N_MAP"
+    is_map = kind == "N_MAP"
+    d = ir.new_reg(fn)
+    mark = fn["nmarks"]
+    fn["nmarks"] = mark + 1
+    m = emit(L, "rootmark", line)
+    m["i"] = mark
+    c = null
+    if is_map
+      c = emit(L, "map", line)
+    else
+      c = emit(L, "list", line)
+    c["d"] = d
+    items = n["items"]
+    if is_map
+      k = 0
+      while k + 1 < length(items)
+        v = lo_expr(L, items[k + 1])
+        s = emit(L, "mapset", line)
+        s["d"] = d
+        s["a"] = v
+        s["s"] = items[k]["name"]
+        k += 2
+    else
+      for item in items
+        v = lo_expr(L, item)
+        s = emit(L, "listadd", line)
+        s["d"] = d
+        s["a"] = v
+    root_guard_end(L, line, mark)
+    give d
+  if kind == "N_BINARY"
+    guard = has_call(n["b"])                     // only a call in the right operand can run a collection
+    mark = 0
+    l = lo_expr(L, n["a"])
+    if guard
+      mark = root_guard_begin(L, line, l)
+    r = lo_expr(L, n["b"])
+    if guard
+      root_guard_end(L, line, mark)
+    d = ir.new_reg(fn)
+    x = emit(L, "bin", line)
+    x["d"] = d
+    x["a"] = l
+    x["b"] = r
+    x["tok"] = n["op"]
+    give d
+  if kind == "N_UNARY"
+    v = lo_expr(L, n["a"])
+    d = ir.new_reg(fn)
+    x = emit(L, "un", line)
+    x["d"] = d
+    x["a"] = v
+    x["tok"] = n["op"]
+    give d
+  if kind == "N_AND" or kind == "N_OR"
+    is_and = kind == "N_AND"
+    d = ir.new_reg(fn)
+    lrhs = ir.new_label(fn)
+    lshort = ir.new_label(fn)
+    lend = ir.new_label(fn)
+    l = lo_expr(L, n["a"])
+    br = emit(L, "br", line)
+    br["a"] = l
+    if is_and
+      br["i"] = lrhs
+      br["b"] = lshort
+    else
+      br["i"] = lshort
+      br["b"] = lrhs
+    place(L, lrhs, line)
+    r = lo_expr(L, n["b"])
+    t = emit(L, "truthy", line)
+    t["d"] = d
+    t["a"] = r
+    jump(L, lend, line)
+    place(L, lshort, line)
+    k = emit(L, "cbool", line)
+    k["d"] = d
+    if is_and
+      k["i"] = 0
+    else
+      k["i"] = 1
+    place(L, lend, line)
+    give d
+  if kind == "N_CALL"
+    mark = fn["nmarks"]
+    fn["nmarks"] = mark + 1
+    callee = lo_expr(L, n["a"])
+    m = emit(L, "rootmark", line)
+    m["i"] = mark
+    p = emit(L, "rootpush", line)
+    p["a"] = callee
+    regs = []
+    for arg in n["items"]
+      r = lo_expr(L, arg)
+      add(regs, r)
+      q = emit(L, "rootpush", line)
+      q["a"] = r
+    d = ir.new_reg(fn)
+    c = emit(L, "call", line)
+    c["d"] = d
+    c["a"] = callee
+    c["args"] = regs
+    root_guard_end(L, line, mark)
+    give d
+  if kind == "N_STROP"
+    v = lo_expr(L, n["a"])
+    d = ir.new_reg(fn)
+    x = emit(L, "strop", line)
+    x["d"] = d
+    x["a"] = v
+    x["s"] = n["name"]
+    give d
+  if kind == "N_INDEX"
+    guard = has_call(n["b"])
+    mark = 0
+    o = lo_expr(L, n["a"])
+    if guard
+      mark = root_guard_begin(L, line, o)
+    ix = lo_expr(L, n["b"])
+    if guard
+      root_guard_end(L, line, mark)
+    d = ir.new_reg(fn)
+    x = emit(L, "index", line)
+    x["d"] = d
+    x["a"] = o
+    x["b"] = ix
+    give d
+  if kind == "N_MEMBER"
+    d = ir.new_reg(fn)
+    if n["a"]["kind"] == "N_IDENT" and n["a"]["name"] == "super"
+      x = emit(L, "super", line)
+      x["d"] = d
+      x["s"] = n["name"]
+      give d
+    o = lo_expr(L, n["a"])
+    x = emit(L, "member", line)
+    x["d"] = d
+    x["a"] = o
+    x["s"] = n["name"]
+    give d
+  if kind == "N_ASK"
+    p = -1
+    if n["a"] != null
+      p = lo_expr(L, n["a"])
+    d = ir.new_reg(fn)
+    x = emit(L, "ask", line)
+    x["d"] = d
+    x["a"] = p
+    x["s"] = n["tname"]
+    give d
+  if kind == "N_POSTFIX"                        // x++ / x--: store the new value, the result is the old one
+    tg = n["a"]
+    tok = "T_MINUS"
+    if n["op"] == "T_INC"
+      tok = "T_PLUS"
+    one = konst(L, "cint", line, 1)
+    nv = ir.new_reg(fn)
+    old = -1
+    if tg["kind"] == "N_IDENT"
+      old = lo_load(L, tg, IRF_CUR)
+      b = emit(L, "bin", line)
+      b["d"] = nv
+      b["a"] = old
+      b["b"] = one
+      b["tok"] = tok
+      emit_store(L, tg, nv, line)
+    elif tg["kind"] == "N_INDEX"
+      mark = fn["nmarks"]
+      fn["nmarks"] = mark + 1
+      obj = lo_expr(L, tg["a"])
+      m = emit(L, "rootmark", line)
+      m["i"] = mark
+      p = emit(L, "rootpush", line)
+      p["a"] = obj
+      idx = lo_expr(L, tg["b"])
+      root_guard_end(L, line, mark)
+      old = ir.new_reg(fn)
+      g = emit(L, "index", line)
+      g["d"] = old
+      g["a"] = obj
+      g["b"] = idx
+      b = emit(L, "bin", line)
+      b["d"] = nv
+      b["a"] = old
+      b["b"] = one
+      b["tok"] = tok
+      st = emit(L, "setindex", line)
+      st["a"] = obj
+      st["b"] = idx
+      st["c"] = nv
+    else
+      obj = lo_expr(L, tg["a"])
+      old = ir.new_reg(fn)
+      g = emit(L, "member", line)
+      g["d"] = old
+      g["a"] = obj
+      g["s"] = tg["name"]
+      b = emit(L, "bin", line)
+      b["d"] = nv
+      b["a"] = old
+      b["b"] = one
+      b["tok"] = tok
+      st = emit(L, "setmember", line)
+      st["a"] = obj
+      st["b"] = nv
+      st["s"] = tg["name"]
+    give old
+  fail "caelix lowering: cannot compile expression node kind {kind} (line {line})"
+
+// the statements of a block run in the current scope
+function lo_items(L, blk)
+  for stmt in blk["items"]
+    lo_stmt(L, stmt)
+
+// a block with its own scope (if body, block statement, ...)
+function lo_scoped(L, blk)
+  B = SCOPES[blk["scope"]]
+  saved = enter(L, B, blk["line"])
+  lo_items(L, blk)
+  leave(L, saved, blk["line"])
+
+// one loop iteration: the scope, the loop variable (from register `item`), the body
+function lo_iteration(L, body, var, item)
+  B = SCOPES[body["scope"]]
+  saved = enter(L, B, body["line"])
+  if var != null
+    x = emit(L, "set", body["line"])
+    x["ref"] = [0, slot_of(B, var), 0]
+    x["a"] = item
+  lo_items(L, body)
+  leave(L, saved, body["line"])
+
+function loop_push(L, stop_lbl, skip_lbl)
+  if length(L["loops"]) >= 64
+    fail "caelix lowering: loops are nested too deeply"
+  add(L["loops"], {"outer": L["scope"], "stop": stop_lbl, "skip": skip_lbl})
+
+function loop_pop(L)
+  core.pop(L["loops"])
+
+function emit_return(L, sig, line)
+  x = emit(L, "return", line)
+  x["i"] = sig
+
+// leave the innermost loop (stop / skip), or the function when the signal has to travel up
+function lo_exit(L, sig, line)
+  if length(L["loops"]) > 0
+    lp = L["loops"][length(L["loops"]) - 1]
+    pops_until(L, lp["outer"], line)
+    if sig == SIG_STOP
+      jump(L, lp["stop"], line)
+    else
+      jump(L, lp["skip"], line)
+  else
+    pops_until(L, L["base"], line)
+    emit_return(L, sig, line)
+
+// assignment to a variable: the Caelix assignment rule over the resolved candidates
+function emit_store(L, tg, v, line)
+  refs = cands_for(L["scope"], tg["name"], tg["aux"])
+  x = emit(L, "store", line)
+  x["s"] = tg["name"]
+  x["a"] = v
+  x["cands"] = refs
+
+function lo_assign(L, n)
+  line = n["line"]
+  fn = L["fn"]
+  tg = n["a"]
+  if tg["kind"] == "N_IDENT"
+    v = lo_expr(L, n["b"])
+    if n["op"] != "T_ASSIGN"
+      cu = lo_load(L, tg, IRF_CUR)
+      d = ir.new_reg(fn)
+      b = emit(L, "bin", line)
+      b["d"] = d
+      b["a"] = cu
+      b["b"] = v
+      b["tok"] = compound_op(n["op"])
+      v = d
+    if n["tname"] != null or n["i"] != 0           // typed variable or `let`: defined in this scope
+      d = v
+      if n["tname"] != null
+        d = ir.new_reg(fn)
+        t = emit(L, "typed", line)
+        t["d"] = d
+        t["a"] = v
+        t["s"] = n["tname"]
+        t["s2"] = tg["name"]
+      x = emit(L, "set", line)
+      x["ref"] = [0, slot_of(SCOPES[L["scope"]], tg["name"]), 0]
+      x["a"] = d
+      if n["i"] != 0
+        x["flags"] = x["flags"] | IRF_LET
+      give null
+    emit_store(L, tg, v, line)
+    give null
+  mark = fn["nmarks"]
+  fn["nmarks"] = mark + 1
+  obj = lo_expr(L, tg["a"])
+  m = emit(L, "rootmark", line)
+  m["i"] = mark
+  p = emit(L, "rootpush", line)
+  p["a"] = obj
+  if tg["kind"] == "N_INDEX"
+    idx = lo_expr(L, tg["b"])
+    q = emit(L, "rootpush", line)
+    q["a"] = idx
+    v = lo_expr(L, n["b"])
+    root_guard_end(L, line, mark)
+    if n["op"] != "T_ASSIGN"
+      cu = ir.new_reg(fn)
+      d = ir.new_reg(fn)
+      g = emit(L, "index", line)
+      g["d"] = cu
+      g["a"] = obj
+      g["b"] = idx
+      b = emit(L, "bin", line)
+      b["d"] = d
+      b["a"] = cu
+      b["b"] = v
+      b["tok"] = compound_op(n["op"])
+      v = d
+    s = emit(L, "setindex", line)
+    s["a"] = obj
+    s["b"] = idx
+    s["c"] = v
+  else
+    v = lo_expr(L, n["b"])
+    root_guard_end(L, line, mark)
+    if n["op"] != "T_ASSIGN"
+      cu = ir.new_reg(fn)
+      d = ir.new_reg(fn)
+      g = emit(L, "member", line)
+      g["d"] = cu
+      g["a"] = obj
+      g["s"] = tg["name"]
+      b = emit(L, "bin", line)
+      b["d"] = d
+      b["a"] = cu
+      b["b"] = v
+      b["tok"] = compound_op(n["op"])
+      v = d
+    s = emit(L, "setmember", line)
+    s["a"] = obj
+    s["b"] = v
+    s["s"] = tg["name"]
+
+function lo_try(L, n)
+  line = n["line"]
+  P = L["P"]
+  bf = ir.new_func(P, "try-body", "try")
+  cf = ir.new_func(P, "catch", "catch")
+  // the try body: its own function, so that setjmp/longjmp unwinding behaves as in the interpreter
+  R = new_lo(P, bf, L["scope"], false)
+  lo_scoped(R, n["a"])
+  emit_return(R, SIG_NONE, line)
+  // the catch clause: a scope holding the error message, statements run directly inside it
+  C = new_lo(P, cf, L["scope"], false)
+  B = SCOPES[n["b"]["scope"]]
+  saved = enter(C, B, n["b"]["line"])
+  if n["name"] != null
+    r = ir.new_reg(cf)
+    m = emit(C, "errmsg", line)
+    m["d"] = r
+    s = emit(C, "set", line)
+    s["ref"] = [0, slot_of(B, n["name"]), 0]
+    s["a"] = r
+  lo_items(C, n["b"])
+  leave(C, saved, line)
+  emit_return(C, SIG_NONE, line)
+  sig = ir.new_reg(L["fn"])
+  t = emit(L, "try", line)
+  t["d"] = sig
+  t["a"] = bf["id"]
+  t["b"] = cf["id"]
+  lg = ir.new_label(L["fn"])
+  ls = ir.new_label(L["fn"])
+  lk = ir.new_label(L["fn"])
+  lc = ir.new_label(L["fn"])
+  bs = emit(L, "brsig", line)
+  bs["d"] = sig
+  bs["a"] = lg
+  bs["b"] = ls
+  bs["c"] = lk
+  jump(L, lc, line)
+  place(L, lg, line)
+  pops_until(L, L["base"], line)
+  emit_return(L, SIG_GIVE, line)
+  place(L, ls, line)
+  lo_exit(L, SIG_STOP, line)
+  place(L, lk, line)
+  lo_exit(L, SIG_SKIP, line)
+  place(L, lc, line)
+
+function lo_class(L, n)
+  line = n["line"]
+  P = L["P"]
+  items = []
+  for m in n["items"]
+    if m["kind"] == "N_FUNC"
+      add(items, lower_function(L, m, true))
+    elif m["kind"] == "N_ASSIGN"
+      ff = ir.new_func(P, "field", m["a"]["name"])
+      F = new_lo(P, ff, L["scope"], true)
+      r = lo_expr(F, m["b"])
+      rv = emit(F, "retv", m["line"])
+      rv["a"] = r
+      d = {"kind": "field", "name": m["a"]["name"], "type": m["tname"], "line": m["line"], "fn": ff["id"]}
+      add(items, ir.new_decl(P, d))
+  cd = {"kind": "class", "name": n["name"], "line": line, "items": items, "fn": -1}
+  id = ir.new_decl(P, cd)
+  x = emit(L, "defclass", line)
+  x["ref"] = [0, slot_of(SCOPES[L["scope"]], n["name"]), 0]
+  x["i"] = id
+  if n["a"] != null
+    x["s"] = n["a"]["name"]
+
+function lo_stmt(L, n)
+  line = n["line"]
+  kind = n["kind"]
+  fn = L["fn"]
+  emit(L, "safepoint", line)
+  if kind == "N_BLOCK"
+    lo_scoped(L, n)
+  elif kind == "N_EXPR"
+    lo_expr(L, n["a"])
+  elif kind == "N_DISPLAY"
+    id = fn["ndisp"]
+    fn["ndisp"] = id + 1
+    b = emit(L, "dspbegin", line)
+    b["i"] = id
+    b["c"] = length(n["items"])
+    k = 0
+    for item in n["items"]
+      r = lo_expr(L, item)
+      p = emit(L, "dsppart", line)
+      p["i"] = id
+      p["b"] = k
+      p["a"] = r
+      k += 1
+    sep = -1
+    if n["a"] != null
+      sep = lo_expr(L, n["a"])
+    e = emit(L, "dspend", line)
+    e["i"] = id
+    e["a"] = sep
+    e["c"] = length(n["items"])
+  elif kind == "N_ASSIGN"
+    lo_assign(L, n)
+  elif kind == "N_IF"
+    c = lo_expr(L, n["a"])
+    lthen = ir.new_label(fn)
+    lelse = ir.new_label(fn)
+    lend = ir.new_label(fn)
+    br = emit(L, "br", line)
+    br["a"] = c
+    br["i"] = lthen
+    br["b"] = lelse
+    place(L, lthen, line)
+    lo_scoped(L, n["b"])
+    jump(L, lend, line)
+    place(L, lelse, line)
+    if n["c"] != null
+      lo_stmt(L, n["c"])
+    place(L, lend, line)
+  elif kind == "N_WHILE"
+    lhead = ir.new_label(fn)
+    lbody = ir.new_label(fn)
+    lskip = ir.new_label(fn)
+    lend = ir.new_label(fn)
+    place(L, lhead, line)
+    c = lo_expr(L, n["a"])
+    br = emit(L, "br", line)
+    br["a"] = c
+    br["i"] = lbody
+    br["b"] = lend
+    place(L, lbody, line)
+    loop_push(L, lend, lskip)
+    lo_iteration(L, n["d"], null, -1)
+    loop_pop(L)
+    place(L, lskip, line)
+    jump(L, lhead, line)
+    place(L, lend, line)
+  elif kind == "N_LOOP"
+    lhead = ir.new_label(fn)
+    lskip = ir.new_label(fn)
+    lend = ir.new_label(fn)
+    place(L, lhead, line)
+    loop_push(L, lend, lskip)
+    lo_iteration(L, n["d"], null, -1)
+    loop_pop(L)
+    place(L, lskip, line)
+    jump(L, lhead, line)
+    place(L, lend, line)
+  elif kind == "N_REPEAT"
+    count = lo_expr(L, n["a"])
+    chk = emit(L, "repchk", line)
+    chk["a"] = count
+    k = konst(L, "cint", line, 0)
+    one = konst(L, "cint", line, 1)
+    lhead = ir.new_label(fn)
+    lbody = ir.new_label(fn)
+    lskip = ir.new_label(fn)
+    lend = ir.new_label(fn)
+    place(L, lhead, line)
+    t = ir.new_reg(fn)
+    lt = emit(L, "bin", line)
+    lt["d"] = t
+    lt["a"] = k
+    lt["b"] = count
+    lt["tok"] = "T_LT"
+    br = emit(L, "br", line)
+    br["a"] = t
+    br["i"] = lbody
+    br["b"] = lend
+    place(L, lbody, line)
+    loop_push(L, lend, lskip)
+    lo_iteration(L, n["d"], null, -1)
+    loop_pop(L)
+    place(L, lskip, line)
+    inc = emit(L, "bin", line)
+    inc["d"] = k
+    inc["a"] = k
+    inc["b"] = one
+    inc["tok"] = "T_PLUS"
+    jump(L, lhead, line)
+    place(L, lend, line)
+  elif kind == "N_FOR_RANGE"
+    a = lo_expr(L, n["a"])
+    b = lo_expr(L, n["b"])
+    st = -1
+    if n["c"] != null
+      st = lo_expr(L, n["c"])
+    else
+      st = konst(L, "cint", line, 1)
+    chk = emit(L, "rngchk", line)
+    chk["a"] = a
+    chk["b"] = b
+    chk["c"] = st
+    if n["c"] != null
+      chk["i"] = 1
+    cnt = ir.new_reg(fn)
+    mv = emit(L, "mov", line)
+    mv["d"] = cnt
+    mv["a"] = a
+    lhead = ir.new_label(fn)
+    lbody = ir.new_label(fn)
+    lskip = ir.new_label(fn)
+    lend = ir.new_label(fn)
+    place(L, lhead, line)
+    t = ir.new_reg(fn)
+    tst = emit(L, "rngtest", line)
+    tst["d"] = t
+    tst["a"] = cnt
+    tst["b"] = b
+    tst["c"] = st
+    br = emit(L, "br", line)
+    br["a"] = t
+    br["i"] = lbody
+    br["b"] = lend
+    place(L, lbody, line)
+    loop_push(L, lend, lskip)
+    lo_iteration(L, n["d"], n["name"], cnt)
+    loop_pop(L)
+    place(L, lskip, line)
+    step = emit(L, "rngstep", line)
+    step["a"] = cnt
+    step["c"] = st
+    step["i"] = lend
+    jump(L, lhead, line)
+    place(L, lend, line)
+  elif kind == "N_FOR_EACH"
+    it = lo_expr(L, n["a"])
+    mark = fn["nmarks"]
+    fn["nmarks"] = mark + 1
+    m = emit(L, "rootmark", line)
+    m["i"] = mark
+    p = emit(L, "rootpush", line)
+    p["a"] = it
+    len_ = ir.new_reg(fn)
+    chk = emit(L, "iterchk", line)
+    chk["a"] = it
+    chk["d"] = len_
+    k = konst(L, "cint", line, 0)
+    item = ir.new_reg(fn)
+    lhead = ir.new_label(fn)
+    lskip = ir.new_label(fn)
+    lend = ir.new_label(fn)
+    place(L, lhead, line)
+    nx = emit(L, "iternext", line)
+    nx["d"] = item
+    nx["a"] = it
+    nx["b"] = k
+    nx["c"] = len_
+    nx["i"] = lend
+    loop_push(L, lend, lskip)
+    lo_iteration(L, n["d"], n["name"], item)
+    loop_pop(L)
+    place(L, lskip, line)
+    jump(L, lhead, line)
+    place(L, lend, line)
+    root_guard_end(L, line, mark)
+  elif kind == "N_PASS"
+    pass
+  elif kind == "N_STOP"
+    lo_exit(L, SIG_STOP, line)
+  elif kind == "N_SKIP"
+    lo_exit(L, SIG_SKIP, line)
+  elif kind == "N_GIVE"
+    v = -1
+    if n["a"] != null
+      v = lo_expr(L, n["a"])
+    r = emit(L, "setret", line)
+    r["a"] = v
+    pops_until(L, L["base"], line)
+    emit_return(L, SIG_GIVE, line)
+  elif kind == "N_FUNC"
+    id = lower_function(L, n, false)
+    x = emit(L, "deffunc", line)
+    x["ref"] = [0, slot_of(SCOPES[L["scope"]], n["name"]), 0]
+    x["i"] = id
+  elif kind == "N_CLASS"
+    lo_class(L, n)
+  elif kind == "N_TRY"
+    lo_try(L, n)
+  elif kind == "N_USE"
+    x = emit(L, "use", line)
+    x["ref"] = [0, slot_of(SCOPES[L["scope"]], n["name"]), 0]
+    x["s"] = n["name"]
+  else
+    fail "caelix lowering: cannot compile statement node kind {kind} (line {line})"
+
+// returns the declaration id; the body becomes an IR function with its own frame
+function lower_function(L, d, method)
+  P = L["P"]
+  F = SCOPES[d["scope"]]
+  fn = ir.new_func(P, "func", d["name"])
+  ps = []
+  for p in d["params"]
+    add(ps, slot_of(F, p))
+  self_slot = -1
+  cls_slot = -1
+  if method
+    self_slot = slot_of(F, "self")
+    cls_slot = slot_of(F, "__class__")
+  F["frame"] = ir.new_frame(P, F["names"], length(d["params"]), ps, self_slot, cls_slot)
+  fn["frame"] = F["frame"]
+  B = new_lo(P, fn, F["id"], false)
+  lo_items(B, d["d"])
+  emit_return(B, SIG_NONE, d["line"])
+  decl = {"kind": "func", "name": d["name"], "file": null, "line": d["line"], "fn": fn["id"], "params": d["params"]}
+  give ir.new_decl(P, decl)
+
+function lower_one(P, prog, kind, name, file)
+  first_decl = length(P["decls"])
+  M = SCOPES[prog["scope"]]
+  fn = ir.new_func(P, kind, name)
+  M["frame"] = ir.new_frame(P, M["names"], 0, [], -1, -1)
+  fn["frame"] = M["frame"]
+  B = new_lo(P, fn, M["id"], false)
+  lo_items(B, prog)
+  emit_return(B, SIG_NONE, 0)
+  // functions remember the file they were written in (for error messages)
+  i = first_decl
+  while i < length(P["decls"])
+    if P["decls"][i]["kind"] == "func"
+      P["decls"][i]["file"] = file
+    i += 1
+  give fn
+
+// the whole program: the main tree and the modules it uses (each {"name", "path", "prog"})
+function lower_program(prog, file, modules)
+  P = ir.new_program(file)
+  analyze(prog)
+  for m in modules
+    analyze(m["prog"])
+  P["main_fn"] = lower_one(P, prog, "main", "main", file)["id"]
+  for m in modules
+    fn = lower_one(P, m["prog"], "module", m["name"], m["path"])
+    add(P["mods"], {"name": m["name"], "path": m["path"], "src": m["src"], "fn": fn["id"]})
+  give P

@@ -1,0 +1,3 @@
+Syntax error [37_error_odd_indent.clx:2:1]: indentation must be a multiple of 2 spaces (this line has 3)
+    2 |    display "three spaces"
+      | ^

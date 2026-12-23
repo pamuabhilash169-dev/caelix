@@ -1,0 +1,24 @@
+class Player
+  name = "Unknown"
+  health = 100
+
+  function attack()
+    display "Attacking!"
+
+  function hit(dmg)
+    self.health -= dmg
+    give self.health
+player = Player()
+player.attack()
+display player.hit(30)
+display player.name, player.health
+player.name = "Zed"
+display player.name
+p2 = Player()
+display p2.health
+class Pt
+  x = 0
+  function init(a)
+    self.x = a
+display Pt(7).x
+display type(player)

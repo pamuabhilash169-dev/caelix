@@ -1,0 +1,37 @@
+PAMU
+pamu
+Hello world
+[hello]
+xileaC
+6
+SiMpLe
+PAMU! 3 1
+CBA Padded
+HI PAMU
+HeLlO wOrLd Ab1C2d   éa olléh
+OK and fine
+5
+1
+8
+Hello World
+HelloWorld
+Hello-World
+1, 2, 3
+only one
+a
+b
+?
+x ?
+hello
+world
+a
+b
+c
+tab	and
+newline still work
+literal /n/ text http://x/nope
+11
+uppercase expects a String but got Int
+length() expects a String, List or Map but got Int
+display: sep must be a String but got Int
+reverse expects a String but got Null

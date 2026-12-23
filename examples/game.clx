@@ -1,0 +1,9 @@
+class Player
+  name = "Alex"
+  health = 100
+  function hit(dmg)
+    self.health -= dmg
+    display "{self.name} took {dmg}, health is {self.health}"
+p = Player()
+while p.health > 0
+  p.hit(30)

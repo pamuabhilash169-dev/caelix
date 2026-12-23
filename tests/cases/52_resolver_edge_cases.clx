@@ -1,0 +1,135 @@
+// A function that assigns a name which a LATER statement of an enclosing scope also assigns.
+// Called before that statement ran, it creates its own local; called after, it updates the outer variable.
+function setx()
+  x = 5
+  give x
+display setx()
+x = 1
+display setx(), x
+y = 10
+function sety()
+  y = 11
+sety()
+display y
+
+// a variable that exists only on one branch
+flag = false
+if flag
+  z = 1
+if true
+  z = 2
+display "z after if:"
+try
+  display z
+catch e
+  display "z is block-local"
+
+// loop variable shadows an outer variable; the outer one is untouched
+i = 100
+for i in 1, 3
+  inner = i * 2
+display i
+n = 0
+for n in 1, 3
+  n = n + 10
+display n
+
+// parameter shadows a global, assignment to the parameter is local
+g = "global"
+function shadow(g)
+  g = "changed"
+  give g
+display shadow("arg"), g
+
+// closures: counters keep their own state; an inner function updates the enclosing function's variable
+function make()
+  c = 0
+  function up()
+    c += 1
+    give c
+  give up
+a = make()
+b = make()
+display a(), a(), b(), a()
+
+// assignment inside a nested function to a variable of the outermost scope that exists by then
+total = 0
+function outer()
+  function inner()
+    total = total + 1
+  inner()
+  inner()
+outer()
+display total
+
+// an outer variable created after the closure was defined, before it is called
+function reader()
+  give later_value
+later_value = "ready"
+display reader()
+try
+  display undefined_thing
+catch e
+  display e
+
+// typos in nested scopes still get suggestions
+function typo()
+  counter_total = 1
+  for k in 1, 2
+    try
+      display counter_totl
+    catch e
+      display e
+typo()
+loopvar_demo = 0
+for item in [1, 2]
+  try
+    display itme
+  catch e
+    display e
+
+// try/catch/loops and assignments to enclosing variables
+count = 0
+for q in 1, 5
+  try
+    if q == 2
+      skip
+    if q == 4
+      fail "stop here"
+    count += q
+  catch err
+    count += 100
+    last_err = err
+display count
+try
+  display last_err
+catch e
+  display "last_err is catch-local"
+
+// block-local names do not leak between iterations or siblings
+for r in 1, 2
+  if r == 1
+    only_first = "set"
+  try
+    display only_first
+  catch e
+    display "iteration", r, "has no only_first"
+
+// classes, methods, fields and globals defined later
+class Box
+  size = 3
+  function double()
+    give self.size * factor
+  function describe()
+    give "{self.size} x {factor} = {self.double()}"
+factor = 2
+bx = Box()
+display bx.describe()
+bx.size += 4
+display bx.double()
+
+// compound assignment needs an existing variable
+try
+  nothing_here += 1
+catch e
+  display e

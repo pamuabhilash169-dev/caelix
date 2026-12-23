@@ -1,0 +1,12 @@
+function f(n)
+  if n > 1
+    give "big"
+  
+  give "small"
+
+// comment
+display f(2), f(1)
+x =	5
+while x > 3
+  x--
+display x

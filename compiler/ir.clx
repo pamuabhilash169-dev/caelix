@@ -1,0 +1,320 @@
+// ir.clx: the Caelix IR as data, in Caelix (a port of src/ir.c). See docs/IR.md.
+//
+// A program is a map:  file, fns, frames, decls, main_fn, mods
+// A function:          id, kind ("main" "module" "func" "try-body" "catch" "field"), name, frame, code, nregs, nlabels, nenvs, nmarks, nbufs, ndisp
+// A frame:             id, n, names, nparams, pslots, self_slot, cls_slot
+// An instruction:      op (a string: "cint", "load", ...), line, d a b c i f s s2 tok ev ref cands flags args frame
+//                      ref and every candidate are [depth, slot, ro]; tok is the name of a token ("T_PLUS")
+// dump_program(P) returns the text lines that `caelix build --emit-ir` prints.
+use core
+
+BS = core.chr(92)
+DQ = core.chr(34)
+HEX = "0123456789abcdef"
+
+// ---- escaping, as src/ir.c put_str does it: " and \ are escaped, \n and \t have names, other control bytes and bytes >= 127 are \xNN
+ESC = []
+for k in 0, 255
+  if k == 34
+    add(ESC, BS + DQ)
+  elif k == 92
+    add(ESC, BS + BS)
+  elif k == 10
+    add(ESC, BS + "n")
+  elif k == 9
+    add(ESC, BS + "t")
+  elif k < 32 or k >= 127
+    add(ESC, BS + "x" + HEX[k $ 16] + HEX[k % 16])
+  else
+    add(ESC, core.chr(k))
+
+function put_str(text)
+  parts = [DQ]
+  for b in core.bytes(text)
+    add(parts, ESC[b])
+  add(parts, DQ)
+  give core.join(parts, "")
+
+TOKSYM = {"T_PLUS": "+", "T_MINUS": "-", "T_STAR": "*", "T_SLASH": "/", "T_PERCENT": "%", "T_DOLLAR": "$", "T_POW": "**", "T_EQ": "==", "T_NE": "!=", "T_GT": ">", "T_LT": "<", "T_GE": ">=", "T_LE": "<=", "T_AMP": "&", "T_PIPE": "|", "T_CARET": "^", "T_SHL": "<<", "T_SHR": ">>", "T_IN": "in", "T_NOT": "not", "T_TILDE": "~", "T_ASSIGN": "="}
+
+function tok_name(t)
+  if t in TOKSYM
+    give TOKSYM[t]
+  give "?"
+
+// ---- building a program
+function new_program(file)
+  give {"file": file, "fns": [], "frames": [], "decls": [], "main_fn": -1, "mods": []}
+
+function new_func(P, kind, name)
+  f = {"id": length(P["fns"]), "kind": kind, "name": name, "frame": null, "code": [], "nregs": 0, "nlabels": 0, "nenvs": 0, "nmarks": 0, "nbufs": 0, "ndisp": 0}
+  add(P["fns"], f)
+  give f
+
+function new_frame(P, names, nparams, pslots, self_slot, cls_slot)
+  fr = {"id": length(P["frames"]), "n": length(names), "names": core.copy(names), "nparams": nparams, "pslots": core.copy(pslots), "self_slot": self_slot, "cls_slot": cls_slot}
+  add(P["frames"], fr)
+  give fr
+
+function new_decl(P, d)
+  add(P["decls"], d)
+  give length(P["decls"]) - 1
+
+function new_reg(f)
+  r = f["nregs"]
+  f["nregs"] = r + 1
+  give r
+
+function new_label(f)
+  l = f["nlabels"]
+  f["nlabels"] = l + 1
+  give l
+
+// an instruction with every field at its default; the lowering fills in the ones its opcode uses
+function inst(op, line, ev)
+  give {"op": op, "line": line, "d": -1, "a": -1, "b": -1, "c": -1, "i": 0, "f": 0, "s": null, "s2": null, "tok": "", "ev": ev, "ref": [0, 0, 0], "cands": [], "flags": 0, "args": [], "frame": null}
+
+// ---- the text dump
+function fmt_ref(r)
+  s = "^" + "{r[0]}" + "." + "{r[1]}"
+  if r[2] != 0
+    s += "!"
+  give s
+
+function fmt_refs(refs)
+  parts = []
+  for r in refs
+    add(parts, fmt_ref(r))
+  give core.join(parts, " ")
+
+function sig_name(i)
+  if i == 3
+    give "give"
+  if i == 1
+    give "stop"
+  if i == 2
+    give "skip"
+  give "none"
+
+function dump_inst(x)
+  op = x["op"]
+  if op == "label"
+    i = x["i"]
+    give "  L{i}:"
+  d = x["d"]
+  a = x["a"]
+  b = x["b"]
+  c = x["c"]
+  i = x["i"]
+  s = x["s"]
+  text = "    " + core.pad_right(op, 10)
+  if op == "cint"
+    text += " r{d}, {i}"
+  elif op == "cflt"
+    fv = x["f"]
+    text += " r{d}, {fv}"
+  elif op == "cstr"
+    text += " r{d}, " + put_str(s)
+  elif op == "cbool"
+    text += " r{d}, "
+    if i != 0
+      text += "true"
+    else
+      text += "false"
+  elif op == "cnull"
+    text += " r{d}"
+  elif op == "mov"
+    text += " r{d}, r{a}"
+  elif op == "load"
+    text += " r{d}, " + put_str(s) + " [" + fmt_refs(x["cands"]) + "]"
+    if (x["flags"] & 1) != 0
+      text += " +dyn"
+    if (x["flags"] & 2) != 0
+      text += " +cur"
+  elif op == "loaddyn"
+    text += " r{d}, " + put_str(s)
+  elif op == "store"
+    text += " " + put_str(s) + ", r{a} [" + fmt_refs(x["cands"]) + "]"
+  elif op == "set"
+    text += " " + fmt_ref(x["ref"]) + ", r{a}"
+    if (x["flags"] & 4) != 0
+      text += " +let"
+  elif op == "typed"
+    text += " r{d}, r{a} as {s} for " + put_str(x["s2"])
+  elif op == "bin"
+    text += " r{d}, r{a} " + tok_name(x["tok"]) + " r{b}"
+  elif op == "un"
+    text += " r{d}, " + tok_name(x["tok"]) + " r{a}"
+  elif op == "truthy"
+    text += " r{d}, r{a}"
+  elif op == "strop"
+    text += " r{d}, " + put_str(s) + " r{a}"
+  elif op == "list" or op == "map"
+    text += " r{d}"
+  elif op == "listadd"
+    text += " r{d}, r{a}"
+  elif op == "mapset"
+    text += " r{d}, " + put_str(s) + ", r{a}"
+  elif op == "index"
+    text += " r{d}, r{a}[r{b}]"
+  elif op == "setindex"
+    text += " r{a}[r{b}], r{c}"
+  elif op == "member"
+    text += " r{d}, r{a}.{s}"
+  elif op == "setmember"
+    text += " r{a}.{s}, r{b}"
+  elif op == "super"
+    text += " r{d}, super.{s}"
+  elif op == "bufbegin"
+    text += " #{i}"
+  elif op == "buflit"
+    text += " #{i}, " + put_str(s)
+  elif op == "bufval"
+    text += " #{i}, r{a}"
+  elif op == "bufend"
+    text += " r{d}, #{i}"
+  elif op == "ask"
+    text += " r{d}, "
+    if a >= 0
+      text += "prompt r{a}"
+    else
+      text += "noprompt"
+    if s != null
+      text += " as {s}"
+  elif op == "errmsg"
+    text += " r{d}"
+  elif op == "echo"
+    text += " r{a}"
+  elif op == "call"
+    regs = []
+    for r in x["args"]
+      add(regs, "r{r}")
+    text += " r{d}, r{a}(" + core.join(regs, ", ") + ")"
+  elif op == "dspbegin"
+    text += " #{i}, {c} parts"
+  elif op == "dsppart"
+    text += " #{i}[{b}], r{a}"
+  elif op == "dspend"
+    text += " #{i}"
+    if a >= 0
+      text += ", sep r{a}"
+  elif op == "deffunc"
+    text += " " + fmt_ref(x["ref"]) + ", decl {i}"
+  elif op == "defclass"
+    text += " " + fmt_ref(x["ref"]) + ", decl {i}"
+    if s != null
+      text += " extends {s}"
+  elif op == "use"
+    text += " " + fmt_ref(x["ref"]) + ", " + put_str(s)
+  elif op == "jmp"
+    text += " L{i}"
+  elif op == "br"
+    text += " r{a}, L{i}, L{b}"
+  elif op == "setret"
+    if a >= 0
+      text += " r{a}"
+    else
+      text += " null"
+  elif op == "return"
+    text += " " + sig_name(i)
+  elif op == "try"
+    text += " r{d}, body f{a}, catch f{b}"
+  elif op == "brsig"
+    text += " r{d}, give L{a}, stop L{b}, skip L{c}"
+  elif op == "rngchk"
+    if c >= 0
+      text += " r{a}, r{b}, step r{c}"
+    else
+      text += " r{a}, r{b}, nostep"
+  elif op == "rngtest"
+    text += " r{d}, i=r{a} limit=r{b} step=r{c}"
+  elif op == "rngstep"
+    text += " r{a} += r{c}, else L{i}"
+  elif op == "iterchk"
+    text += " r{a}, len r{d}"
+  elif op == "iternext"
+    text += " r{d}, r{a} at r{b} len r{c}, end L{i}"
+  elif op == "repchk"
+    text += " r{a}"
+  elif op == "envpush"
+    fr = x["frame"]
+    fid = fr["id"]
+    fn_ = fr["n"]
+    text += " e{i} = frame {fid} ({fn_} slots)"
+  elif op == "envpop"
+    text += " e{i}"
+  elif op == "rootmark" or op == "rootrestore"
+    text += " m{i}"
+  elif op == "rootpush"
+    text += " r{a}"
+  elif op == "retv"
+    text += " r{a}"
+  if x["ev"] >= 0
+    ev = x["ev"]
+    text += "   ; env e{ev}"
+  ln = x["line"]
+  text += "   ; line {ln}"
+  give text
+
+function dump_program(P)
+  out = []
+  nf = length(P["fns"])
+  nfr = length(P["frames"])
+  file = P["file"]
+  add(out, "; Caelix IR for {file} ({nf} functions, {nfr} frames)")
+  for fr in P["frames"]
+    id = fr["id"]
+    n = fr["n"]
+    text = "frame {id}: {n} slots"
+    i = 0
+    for nm in fr["names"]
+      if i > 0
+        text += ", {i}={nm}"
+      else
+        text += "  [{i}={nm}"
+      i += 1
+    if n > 0
+      text += "]"
+    if fr["nparams"] > 0
+      text += "  params:"
+      for ps in fr["pslots"]
+        text += " {ps}"
+    if fr["self_slot"] >= 0
+      ss = fr["self_slot"]
+      cs = fr["cls_slot"]
+      text += "  self={ss} class={cs}"
+    add(out, text)
+  k = 0
+  for d in P["decls"]
+    kind = d["kind"]
+    nm = ""
+    if d["name"] != null
+      nm = d["name"]
+    text = "decl {k}: {kind} {nm}"
+    if kind != "class"
+      fnid = d["fn"]
+      text += " -> f{fnid}"
+    else
+      items = []
+      for it in d["items"]
+        add(items, "{it}")
+      text += " " + core.chr(123) + core.join(items, ", ") + core.chr(125)
+    add(out, text)
+    k += 1
+  for f in P["fns"]
+    id = f["id"]
+    kind = f["kind"]
+    nm = ""
+    if f["name"] != null
+      nm = f["name"]
+    text = "func f{id} {kind} {nm}"
+    if f["frame"] != null
+      frid = f["frame"]["id"]
+      text += " (frame {frid})"
+    nr = f["nregs"]
+    text += "  regs={nr}"
+    add(out, "")
+    add(out, text)
+    for x in f["code"]
+      add(out, dump_inst(x))
+  give out

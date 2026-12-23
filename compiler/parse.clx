@@ -1,0 +1,966 @@
+// parse.clx: the Caelix parser, written in Caelix (a port of src/parser.c).
+//
+//     tree = parse.parse_source(file, source)
+//     parse.dump_ast(tree)
+//
+// It builds the same syntax tree as the C parser. A node is a map:
+//   kind ("N_ASSIGN" ...), line, name, tname, i, f, op, params, a, b, c, d, items
+// (null where the C node has no value). dump_ast prints the tree in the format of `caelix --ast`.
+// A syntax error is raised with `fail` as "E|line|column|message"; lex.report_error() prints it.
+use core
+use lex
+
+BS = core.chr(92)        // backslash
+DQ = core.chr(34)        // double quote
+
+// ---- parser state (src/parser.c: the Parser struct). A token is [type, line, column, text, value].
+TOK = []
+NTOK = 0
+POS = 0
+FILE = ""
+LOOPS = 0                // nesting of loops: `skip` / `stop` need one
+FUNCS = 0                // nesting of functions: `give` needs one
+UFN = []                 // functions the program defined itself (see call_form_op)
+
+MULOPS = ["T_STAR", "T_SLASH", "T_PERCENT", "T_DOLLAR"]
+CMPOPS = ["T_EQ", "T_NE", "T_LT", "T_GT", "T_LE", "T_GE", "T_IN"]
+ASSIGNOPS = ["T_ASSIGN", "T_PLUS_EQ", "T_MINUS_EQ", "T_STAR_EQ", "T_SLASH_EQ", "T_DOLLAR_EQ"]
+EXPR_START = ["T_INT", "T_FLOAT", "T_STRING", "T_IDENT", "T_TRUE", "T_FALSE", "T_NULL", "T_LPAREN", "T_LBRACKET", "T_LBRACE", "T_MINUS", "T_TILDE", "T_NOT", "T_ASK"]
+CMD_ARG_START = ["T_INT", "T_FLOAT", "T_STRING", "T_IDENT", "T_TRUE", "T_FALSE", "T_NULL"]
+STRING_OPS = ["uppercase", "lowercase", "capitalize", "shred", "reverse", "length", "ridiculous"]
+COMMANDS = ["add", "remove", "read", "fail"]
+CANON = {"string": "String", "str": "String", "int": "Int", "float": "Float", "bool": "Bool", "list": "List", "map": "Map", "null": "Null"}
+BLOCKS_HINT = "blocks are closed by indentation; there is no 'end'"
+DISPLAY_HINT = "did you mean 'display'?"
+FUNCTION_HINT = "did you mean 'function'?"
+USE_HINT = "did you mean 'use'?"
+NULL_HINT = "did you mean 'null'?"
+VAR_HINT = "variables are created by assigning: name = value"
+ALIAS_HINTS = {"print": DISPLAY_HINT, "println": DISPLAY_HINT, "echo": DISPLAY_HINT, "puts": DISPLAY_HINT, "printf": DISPLAY_HINT, "input": "did you mean 'ask'?", "def": FUNCTION_HINT, "func": FUNCTION_HINT, "fn": FUNCTION_HINT, "fun": FUNCTION_HINT, "return": "did you mean 'give'?", "break": "did you mean 'stop'?", "continue": "did you mean 'skip'?", "elseif": "did you mean 'elif'?", "elsif": "did you mean 'elif'?", "end": BLOCKS_HINT, "endif": BLOCKS_HINT, "endwhile": BLOCKS_HINT, "endfor": BLOCKS_HINT, "endfunction": BLOCKS_HINT, "fi": BLOCKS_HINT, "done": BLOCKS_HINT, "loop": "'loop' was renamed to 'forever'", "pass": "use 'pass' on its own line", "import": USE_HINT, "include": USE_HINT, "require": USE_HINT, "nil": NULL_HINT, "none": NULL_HINT, "None": NULL_HINT, "True": "did you mean 'true'?", "False": "did you mean 'false'?", "let": VAR_HINT, "var": VAR_HINT, "const": VAR_HINT, "switch": "use if / elif / else", "do": "start the block on the next line", "then": "start the block on the next line"}
+KEYWORD_NAMES = ["if", "elif", "else", "while", "for", "repeat", "forever", "pass", "skip", "stop", "function", "give", "class", "try", "catch", "use", "display", "ask", "extends"]
+
+// ---- tokens
+function peek()
+  give TOK[POS]
+
+function peek2()
+  if POS + 1 < NTOK
+    give TOK[POS + 1]
+  give TOK[NTOK - 1]
+
+function adv()
+  t = TOK[POS]
+  if t[0] != "T_EOF"
+    POS += 1
+  give t
+
+function check(tt)
+  give TOK[POS][0] == tt
+
+function match(tt)
+  if TOK[POS][0] == tt
+    adv()
+    give true
+  give false
+
+function tok_desc(t)
+  if t[0] == "T_NEWLINE"
+    give "end of line"
+  if t[0] == "T_EOF"
+    give "end of file"
+  give "'" + t[3] + "'"
+
+function perr(t, message)
+  fail "E|{t[1]}|{t[2]}|{message}"
+
+function expect(tt, what)
+  if not check(tt)
+    perr(peek(), "expected {what} but found {tok_desc(peek())}")
+  give adv()
+
+function skip_nl()
+  while check("T_NEWLINE")
+    adv()
+
+function end_stmt()
+  if check("T_NEWLINE")
+    skip_nl()
+    give null
+  if check("T_EOF")
+    give null
+  perr(peek(), "unexpected {tok_desc(peek())} (expected end of line)")
+
+function expect_close(tt, what)
+  if not check(tt)
+    t = peek()
+    if t[0] in ["T_INT", "T_FLOAT", "T_STRING", "T_IDENT", "T_TRUE", "T_FALSE", "T_NULL"]
+      perr(t, "expected {what} but found {tok_desc(t)} (did you forget a comma?)")
+  give expect(tt, what)
+
+// the end of a block header line ("if x", "function f()", ...). A ':' here is a common habit from other languages.
+function header_end()
+  if check("T_COLON")
+    perr(peek(), "no ':' is needed here: end the line and indent the block on the next line by 2 spaces")
+  end_stmt()
+
+// ---- nodes
+function node(kind, line)
+  give {"kind": kind, "line": line, "name": null, "tname": null, "i": 0, "f": null, "op": null, "params": [], "a": null, "b": null, "c": null, "d": null, "items": []}
+
+// the indented lines under a header (the header and its NEWLINE have been read)
+function parse_block(what, line)
+  if not check("T_INDENT")
+    perr(peek(), "expected an indented block after {what} on line {line} (indent the next line by 2 spaces; write 'pass' on an indented line for an empty block)")
+  adv()
+  b = node("N_BLOCK", line)
+  forever
+    skip_nl()
+    if check("T_DEDENT")
+      adv()
+      stop
+    if check("T_EOF")
+      stop
+    add(b["items"], parse_statement())
+  give b
+
+// ---- type names, any capitalisation
+function canon_type(word)
+  if length(word) >= 16
+    give null
+  low = core.lower(word)
+  if low in CANON
+    give CANON[low]
+  give null
+
+function canon_ask_type(word)
+  c = canon_type(word)
+  if c == "Int"
+    give "int"
+  if c == "Float"
+    give "float"
+  if c == "Bool"
+    give "bool"
+  if c == "String"
+    give "str"
+  give null
+
+// ---- "did you mean": the edit distance of src/error.c (with swapped neighbours), and the keyword hints
+function edit_distance(a, b)
+  x = core.bytes(a)
+  y = core.bytes(b)
+  la = length(x)
+  lb = length(y)
+  if la > 63 or lb > 63
+    give 99
+  d = []
+  for r in 0, la
+    row = []
+    for q in 0, lb
+      add(row, 0)
+    add(d, row)
+  for r in 0, la
+    d[r][0] = r
+  for q in 0, lb
+    d[0][q] = q
+  for r in 1, la
+    for q in 1, lb
+      cost = 0
+      if x[r - 1] != y[q - 1]
+        cost = 1
+      v = d[r - 1][q] + 1
+      if d[r][q - 1] + 1 < v
+        v = d[r][q - 1] + 1
+      if d[r - 1][q - 1] + cost < v
+        v = d[r - 1][q - 1] + cost
+      if r > 1 and q > 1 and x[r - 1] == y[q - 2] and x[r - 2] == y[q - 1] and d[r - 2][q - 2] + 1 < v
+        v = d[r - 2][q - 2] + 1
+      d[r][q] = v
+  give d[la][lb]
+
+function near(typed, cand)
+  n = length(core.bytes(typed))
+  if n < 3 or typed == cand
+    give false
+  limit = 2
+  if n <= 5
+    limit = 1
+  give edit_distance(typed, cand) <= limit
+
+function keyword_hint(word)
+  if word in ALIAS_HINTS
+    give ALIAS_HINTS[word]
+  for k in KEYWORD_NAMES
+    if near(word, k)
+      give "did you mean '{k}'?"
+  give null
+
+// ---- the string operators: uppercase(x), capitalize;reverse(x)
+function is_string_op(word)
+  give word in STRING_OPS
+
+function note_user_function(name)
+  if not (name in UFN)
+    add(UFN, name)
+
+// `length` is also an ordinary function (lists, maps), so only the other operators take the call form;
+// and a function the program defined itself with that name wins
+function call_form_op(t)
+  give t[0] == "T_IDENT" and is_string_op(t[3]) and t[3] != "length" and not (t[3] in UFN)
+
+function strop_ahead(start)
+  i = start
+  forever
+    if i + 1 >= NTOK
+      give false
+    if not call_form_op(TOK[i])
+      give false
+    next = TOK[i + 1][0]
+    if next == "T_LPAREN"
+      give true
+    if next != "T_SEMI"
+      give false
+    i += 2
+
+function parse_strop()
+  op = adv()
+  n = node("N_STROP", op[1])
+  n["name"] = op[3]
+  if check("T_SEMI")
+    adv()
+    n["a"] = parse_strop()
+    give n
+  adv()
+  n["a"] = parse_expr()
+  if check("T_COMMA")
+    perr(peek(), "a string operator takes one value: {op[3]}(text)")
+  expect_close("T_RPAREN", "')'")
+  give n
+
+// ---- string literals: escapes, "/n/", and {expr} interpolation
+// the expression in {...}, or null when the text does not parse as one expression (then the brace is plain text)
+function parse_inner(text, line)
+  saved_tok = TOK
+  saved_n = NTOK
+  saved_pos = POS
+  saved_loops = LOOPS
+  saved_funcs = FUNCS
+  result = null
+  try
+    toks = lex.tokenize(FILE, text, line, false)
+    TOK = toks
+    NTOK = length(toks)
+    POS = 0
+    LOOPS = 0
+    FUNCS = 0
+    parsed = parse_expr()
+    if check("T_NEWLINE") or check("T_EOF")
+      result = parsed
+  catch err
+    TOK = saved_tok
+    NTOK = saved_n
+    POS = saved_pos
+    LOOPS = saved_loops
+    FUNCS = saved_funcs
+    if not lex.starts_with_e(err)
+      fail err
+  TOK = saved_tok
+  NTOK = saved_n
+  POS = saved_pos
+  LOOPS = saved_loops
+  FUNCS = saved_funcs
+  give result
+
+function parse_string_token(t)
+  s = core.bytes(t[3])
+  len = length(s)
+  lit = []
+  interp = null
+  i = 0
+  while i < len
+    c = s[i]
+    if c == 92 and i + 1 < len
+      e = s[i + 1]
+      r = -1
+      if e == 110
+        r = 10
+      elif e == 116
+        r = 9
+      elif e == 114
+        r = 13
+      elif e == 34 or e == 39 or e == 92 or e == 123 or e == 125 or e == 47
+        r = e
+      elif e == 10
+        r = -2
+      else
+        perr(t, "unknown escape sequence '" + BS + core.from_bytes([e]) + "' in string")
+      if r >= 0
+        add(lit, r)
+      i += 2
+    elif c == 47 and i + 2 < len and s[i + 1] == 110 and s[i + 2] == 47
+      add(lit, 10)
+      i += 3
+    elif c == 123
+      depth = 1
+      j = i + 1
+      while j < len and depth > 0
+        if s[j] == 123
+          depth += 1
+        elif s[j] == 125
+          depth -= 1
+        j += 1
+      inner = null
+      if depth == 0
+        inner = core.slice(s, i + 1, j - 1)
+      expr = null
+      if inner != null
+        blank = true
+        for ib in inner
+          if ib != 32 and ib != 9
+            blank = false
+        if not blank
+          expr = parse_inner(core.from_bytes(inner), t[1])
+      if expr != null
+        if interp == null
+          interp = node("N_INTERP", t[1])
+        if length(lit) > 0
+          ln = node("N_STR", t[1])
+          ln["name"] = core.from_bytes(lit)
+          add(interp["items"], ln)
+          lit = []
+        add(interp["items"], expr)
+        i = j
+      else
+        add(lit, 123)
+        i += 1
+    else
+      add(lit, c)
+      i += 1
+  if interp == null
+    n = node("N_STR", t[1])
+    n["name"] = core.from_bytes(lit)
+    give n
+  if length(lit) > 0
+    ln = node("N_STR", t[1])
+    ln["name"] = core.from_bytes(lit)
+    add(interp["items"], ln)
+  give interp
+
+// ---- expressions
+function parse_primary()
+  t = peek()
+  tt = t[0]
+  if tt == "T_INT"
+    adv()
+    n = node("N_INT", t[1])
+    n["i"] = t[4]
+    give n
+  if tt == "T_FLOAT"
+    adv()
+    n = node("N_FLOAT", t[1])
+    n["f"] = number(t[3])
+    give n
+  if tt == "T_STRING"
+    adv()
+    give parse_string_token(t)
+  if tt == "T_TRUE" or tt == "T_FALSE"
+    adv()
+    n = node("N_BOOL", t[1])
+    if tt == "T_TRUE"
+      n["i"] = 1
+    give n
+  if tt == "T_NULL"
+    adv()
+    give node("N_NULL", t[1])
+  if tt == "T_IDENT"
+    if strop_ahead(POS)
+      give parse_strop()
+    adv()
+    n = node("N_IDENT", t[1])
+    n["name"] = t[3]
+    give n
+  if tt == "T_LPAREN"
+    adv()
+    n = parse_expr()
+    expect("T_RPAREN", "')'")
+    give n
+  if tt == "T_LBRACKET"
+    adv()
+    n = node("N_LIST", t[1])
+    if not check("T_RBRACKET")
+      forever
+        if check("T_RBRACKET")
+          stop
+        add(n["items"], parse_expr())
+        if not match("T_COMMA")
+          stop
+    expect_close("T_RBRACKET", "']'")
+    give n
+  if tt == "T_LBRACE"
+    adv()
+    n = node("N_MAP", t[1])
+    if not check("T_RBRACE")
+      forever
+        if check("T_RBRACE")
+          stop
+        k = peek()
+        if k[0] != "T_IDENT" and k[0] != "T_STRING"
+          perr(k, "expected a map key (name or string) but found {tok_desc(k)}")
+        adv()
+        kn = node("N_STR", k[1])
+        kn["name"] = k[3]
+        expect("T_COLON", "':' after map key")
+        add(n["items"], kn)
+        add(n["items"], parse_expr())
+        if not match("T_COMMA")
+          stop
+    expect_close("T_RBRACE", "'" + core.chr(125) + "'")
+    give n
+  if tt == "T_ASK"
+    adv()
+    n = node("N_ASK", t[1])
+    // optional cast:  ask (int) "prompt"   -- exactly ( word ) right after 'ask'
+    if check("T_LPAREN") and POS + 2 < NTOK and TOK[POS + 1][0] == "T_IDENT" and TOK[POS + 2][0] == "T_RPAREN"
+      w = TOK[POS + 1]
+      ca = canon_ask_type(w[3])
+      if ca != null
+        n["tname"] = ca
+        POS += 3
+      else
+        after = "T_EOF"
+        if POS + 3 < NTOK
+          after = TOK[POS + 3][0]
+        if after == "T_STRING" or after == "T_IDENT"
+          perr(w, "unknown type '{w[3]}' in ask (...); use int, float, bool or str")
+    if peek()[0] in EXPR_START
+      n["a"] = parse_additive()
+    give n
+  perr(t, "unexpected {tok_desc(t)} in expression")
+
+function parse_postfix()
+  e = parse_primary()
+  forever
+    t = peek()
+    tt = t[0]
+    if tt == "T_LPAREN"
+      adv()
+      c = node("N_CALL", t[1])
+      c["a"] = e
+      if not check("T_RPAREN")
+        forever
+          add(c["items"], parse_expr())
+          if not match("T_COMMA")
+            stop
+      expect_close("T_RPAREN", "')' after arguments")
+      e = c
+    elif tt == "T_LBRACKET"
+      adv()
+      c = node("N_INDEX", t[1])
+      c["a"] = e
+      c["b"] = parse_expr()
+      expect("T_RBRACKET", "']'")
+      e = c
+    elif tt == "T_DOT"
+      adv()
+      if check("T_DOT")
+        perr(peek(), "'..' is not used in Caelix: write a range with a comma, for example: for i in 1, 5")
+      if e["kind"] == "N_IDENT" and is_string_op(e["name"]) and (check("T_STRING") or check("T_LBRACE"))
+        nm = e["name"]
+        perr(peek(), "the form " + nm + "." + DQ + "text" + DQ + " was removed: write " + nm + "(" + DQ + "text" + DQ + ") (several operators: capitalize;reverse(" + DQ + "text" + DQ + "))")
+      member = expect("T_IDENT", "a member name after '.'")
+      c = node("N_MEMBER", t[1])
+      c["a"] = e
+      c["name"] = member[3]
+      e = c
+    elif (tt == "T_INC" or tt == "T_DEC") and (e["kind"] == "N_IDENT" or e["kind"] == "N_INDEX" or e["kind"] == "N_MEMBER")
+      adv()
+      c = node("N_POSTFIX", t[1])
+      c["a"] = e
+      c["op"] = tt
+      e = c
+    elif tt == "T_INC" or tt == "T_DEC"
+      perr(t, "'{t[3]}' needs a variable, list item or field on its left")
+    else
+      stop
+  give e
+
+function parse_power()
+  base = parse_postfix()
+  if check("T_POW")
+    t = adv()
+    n = node("N_BINARY", t[1])
+    n["op"] = "T_POW"
+    n["a"] = base
+    n["b"] = parse_unary()
+    give n
+  give base
+
+function parse_unary()
+  if check("T_MINUS") or check("T_TILDE")
+    t = adv()
+    n = node("N_UNARY", t[1])
+    n["op"] = t[0]
+    n["a"] = parse_unary()
+    give n
+  give parse_power()
+
+function bin(t, l, r)
+  n = node("N_BINARY", t[1])
+  n["op"] = t[0]
+  n["a"] = l
+  n["b"] = r
+  give n
+
+function parse_mult()
+  l = parse_unary()
+  while peek()[0] in MULOPS
+    t = adv()
+    l = bin(t, l, parse_unary())
+  give l
+
+function parse_additive()
+  l = parse_mult()
+  while check("T_PLUS") or check("T_MINUS")
+    t = adv()
+    l = bin(t, l, parse_mult())
+  give l
+
+// bitwise levels, loosest to tightest (as in Python): |  ^  &  << >>   -- all tighter than comparisons
+function parse_shift()
+  l = parse_additive()
+  while check("T_SHL") or check("T_SHR")
+    t = adv()
+    l = bin(t, l, parse_additive())
+  give l
+
+function parse_bitand()
+  l = parse_shift()
+  while check("T_AMP")
+    t = adv()
+    l = bin(t, l, parse_shift())
+  give l
+
+function parse_bitxor()
+  l = parse_bitand()
+  while check("T_CARET")
+    t = adv()
+    l = bin(t, l, parse_bitand())
+  give l
+
+function parse_bitor()
+  l = parse_bitxor()
+  while check("T_PIPE")
+    t = adv()
+    l = bin(t, l, parse_bitxor())
+  give l
+
+function parse_comparison()
+  l = parse_bitor()
+  forever
+    tt = peek()[0]
+    if tt in CMPOPS
+      t = adv()
+      l = bin(t, l, parse_bitor())
+    elif tt == "T_NOT" and peek2()[0] == "T_IN"
+      nt = adv()
+      it = adv()
+      inner = bin(it, l, parse_bitor())
+      l = node("N_UNARY", nt[1])
+      l["op"] = "T_NOT"
+      l["a"] = inner
+    else
+      stop
+  give l
+
+function parse_not()
+  if check("T_NOT")
+    t = adv()
+    n = node("N_UNARY", t[1])
+    n["op"] = "T_NOT"
+    n["a"] = parse_not()
+    give n
+  give parse_comparison()
+
+function parse_and()
+  l = parse_not()
+  while check("T_AND")
+    t = adv()
+    n = node("N_AND", t[1])
+    n["a"] = l
+    n["b"] = parse_not()
+    l = n
+  give l
+
+function parse_expr()
+  l = parse_and()
+  while check("T_OR")
+    t = adv()
+    n = node("N_OR", t[1])
+    n["a"] = l
+    n["b"] = parse_and()
+    l = n
+  give l
+
+// ---- statements
+function parse_if_chain(line)
+  n = node("N_IF", line)
+  n["a"] = parse_expr()
+  header_end()
+  n["b"] = parse_block("'if'", line)
+  if check("T_ELIF")
+    t = adv()
+    n["c"] = parse_if_chain(t[1])
+    give n
+  if check("T_ELSE")
+    et = adv()
+    if check("T_IF") and peek()[1] == et[1]
+      perr(peek(), "'else if' is not supported; use 'elif'")
+    header_end()
+    n["c"] = parse_block("'else'", et[1])
+  give n
+
+function parse_function()
+  ft = adv()
+  nm = expect("T_IDENT", "a function name")
+  n = node("N_FUNC", ft[1])
+  n["name"] = nm[3]
+  note_user_function(nm[3])
+  expect("T_LPAREN", "'(' after function name")
+  if not check("T_RPAREN")
+    forever
+      pt = expect("T_IDENT", "a parameter name")
+      add(n["params"], pt[3])
+      if not match("T_COMMA")
+        stop
+  expect("T_RPAREN", "')'")
+  header_end()
+  saved = LOOPS
+  LOOPS = 0
+  FUNCS += 1
+  n["d"] = parse_block("'function'", ft[1])
+  FUNCS -= 1
+  LOOPS = saved
+  give n
+
+// a statement that starts with a name: typed variable, command, assignment, or an expression
+function parse_simple()
+  t = peek()
+  line = t[1]
+  nx = peek2()
+
+  if t[0] == "T_IDENT" and (nx[0] == "T_NEWLINE" or nx[0] == "T_EOF")
+    if t[3] == "end"
+      perr(t, "'end' is not used any more: blocks are closed by indentation. Delete this line.")
+    // a word on its own line followed by an indented block: someone's old or foreign block keyword
+    if nx[0] == "T_NEWLINE" and POS + 2 < NTOK and TOK[POS + 2][0] == "T_INDENT"
+      hint = keyword_hint(t[3])
+      part = ""
+      if hint != null
+        part = " (" + hint + ")"
+      perr(t, "'{t[3]}' does not start a block{part} (blocks start with if, elif, else, while, for, repeat, forever, function, class, try, catch)")
+
+  if t[0] == "T_IDENT" and nx[0] == "T_COLON"
+    adv()
+    adv()
+    ty = expect("T_IDENT", "a type name after ':'")
+    canon = canon_type(ty[3])
+    if canon == null
+      perr(ty, "unknown type '{ty[3]}' (expected String, Int, Float, Bool, List, Map or Null; any capitalisation, and str works for String)")
+    expect("T_ASSIGN", "'=' in typed variable declaration")
+    n = node("N_ASSIGN", line)
+    n["a"] = node("N_IDENT", line)
+    n["a"]["name"] = t[3]
+    n["op"] = "T_ASSIGN"
+    n["tname"] = canon
+    n["b"] = parse_expr()
+    end_stmt()
+    give n
+
+  if t[0] == "T_IDENT" and not (t[3] in COMMANDS) and nx[0] in CMD_ARG_START
+    hint = keyword_hint(t[3])                    // "print x", "whiel x", "return x" ...
+    if hint != null
+      perr(t, "unknown command '{t[3]}' ({hint})")
+
+  if t[0] == "T_IDENT" and t[3] in COMMANDS and nx[0] in CMD_ARG_START
+    adv()
+    call = node("N_CALL", line)
+    call["a"] = node("N_IDENT", line)
+    call["a"]["name"] = t[3]
+    forever
+      add(call["items"], parse_expr())
+      if not match("T_COMMA")
+        stop
+    n = node("N_EXPR", line)
+    n["a"] = call
+    end_stmt()
+    give n
+
+  e = parse_expr()
+  if e["kind"] == "N_POSTFIX" and (check("T_NEWLINE") or check("T_EOF"))        // `x++` on its own is a statement
+    n = node("N_ASSIGN", line)
+    n["a"] = e["a"]
+    if e["op"] == "T_INC"
+      n["op"] = "T_PLUS_EQ"
+    else
+      n["op"] = "T_MINUS_EQ"
+    n["b"] = node("N_INT", line)
+    n["b"]["i"] = 1
+    end_stmt()
+    give n
+  if peek()[0] in ASSIGNOPS
+    op = adv()
+    if e["kind"] != "N_IDENT" and e["kind"] != "N_INDEX" and e["kind"] != "N_MEMBER"
+      perr(op, "invalid assignment target (expected a variable, list item or field)")
+    n = node("N_ASSIGN", line)
+    n["a"] = e
+    n["op"] = op[0]
+    n["b"] = parse_expr()
+    end_stmt()
+    give n
+  n = node("N_EXPR", line)
+  n["a"] = e
+  end_stmt()
+  give n
+
+function parse_loop_body(n, what, line)
+  LOOPS += 1
+  n["d"] = parse_block(what, line)
+  LOOPS -= 1
+  give n
+
+function parse_statement()
+  t = peek()
+  tt = t[0]
+  line = t[1]
+
+  if tt == "T_DISPLAY"
+    kw = adv()[3]                                // `display` or `say`
+    n = node("N_DISPLAY", line)
+    if not check("T_NEWLINE") and not check("T_EOF")
+      forever
+        add(n["items"], parse_expr())
+        if not match("T_COMMA")
+          stop
+      // optional separator:  display a, b sep = "-"   ('sep' is only special right here)
+      if check("T_IDENT") and peek()[3] == "sep" and peek2()[0] == "T_ASSIGN"
+        adv()
+        adv()
+        n["a"] = parse_expr()
+    if not check("T_NEWLINE") and not check("T_EOF") and peek()[0] in EXPR_START
+      perr(peek(), "unexpected {tok_desc(peek())} after '{kw}' values (did you forget a comma? {kw} a, b)")
+    end_stmt()
+    give n
+  if tt == "T_MUT"                               // `mut x = 5` is the same as `x = 5`
+    adv()
+    if not check("T_IDENT")
+      perr(peek(), "expected a variable name after 'mut' (for example: mut x = 5)")
+    m = parse_simple()
+    if m["kind"] != "N_ASSIGN" or m["a"]["kind"] != "N_IDENT" or m["op"] != "T_ASSIGN"
+      perr(t, "'mut' declares a variable: write mut x = value")
+    give m
+  if tt == "T_LET"                               // `let x = 5`: a variable that cannot be changed afterwards
+    adv()
+    nm = expect("T_IDENT", "a variable name after 'let' (for example: let x = 5)")
+    l = node("N_ASSIGN", line)
+    l["a"] = node("N_IDENT", line)
+    l["a"]["name"] = nm[3]
+    l["op"] = "T_ASSIGN"
+    l["i"] = 1
+    if match("T_COLON")
+      ty = expect("T_IDENT", "a type name after ':'")
+      canon = canon_type(ty[3])
+      if canon == null
+        perr(ty, "unknown type '{ty[3]}' (expected String, Int, Float, Bool, List, Map or Null)")
+      l["tname"] = canon
+    expect("T_ASSIGN", "'=' in 'let' (a let variable needs a value: let x = 5)")
+    l["b"] = parse_expr()
+    end_stmt()
+    give l
+  if tt == "T_IF"
+    adv()
+    give parse_if_chain(line)
+  if tt == "T_WHILE"
+    adv()
+    n = node("N_WHILE", line)
+    n["a"] = parse_expr()
+    header_end()
+    give parse_loop_body(n, "'while'", line)
+  if tt == "T_FOR"
+    adv()
+    v = expect("T_IDENT", "a loop variable name")
+    expect("T_IN", "'in'")
+    first = parse_expr()
+    n = null
+    if match("T_COMMA")                          // for i in 1, 5   or   for i in 0, 100, 5
+      n = node("N_FOR_RANGE", line)
+      n["a"] = first
+      n["b"] = parse_expr()
+      if match("T_COMMA")
+        n["c"] = parse_expr()
+    else
+      n = node("N_FOR_EACH", line)
+      n["a"] = first
+    n["name"] = v[3]
+    header_end()
+    give parse_loop_body(n, "'for'", line)
+  if tt == "T_REPEAT"
+    adv()
+    n = node("N_REPEAT", line)
+    n["a"] = parse_expr()
+    tm = peek()
+    if tm[0] != "T_IDENT" or tm[3] != "times"
+      perr(tm, "expected 'times' after repeat count but found {tok_desc(tm)}")
+    adv()
+    header_end()
+    give parse_loop_body(n, "'repeat'", line)
+  if tt == "T_FOREVER"
+    adv()
+    n = node("N_LOOP", line)
+    header_end()
+    give parse_loop_body(n, "'forever'", line)
+  if tt == "T_PASS"
+    adv()
+    n = node("N_PASS", line)
+    end_stmt()
+    give n
+  if tt == "T_SKIP" or tt == "T_STOP"
+    if LOOPS == 0
+      perr(t, "'{t[3]}' can only be used inside a loop")
+    adv()
+    n = null
+    if tt == "T_SKIP"
+      n = node("N_SKIP", line)
+    else
+      n = node("N_STOP", line)
+    end_stmt()
+    give n
+  if tt == "T_FUNCTION"
+    give parse_function()
+  if tt == "T_GIVE"
+    if FUNCS == 0
+      perr(t, "'give' can only be used inside a function")
+    adv()
+    n = node("N_GIVE", line)
+    if not check("T_NEWLINE") and not check("T_EOF")
+      n["a"] = parse_expr()
+    end_stmt()
+    give n
+  if tt == "T_CLASS"
+    adv()
+    nm = expect("T_IDENT", "a class name")
+    n = node("N_CLASS", line)
+    n["name"] = nm[3]
+    if check("T_IDENT") and peek()[3] == "extends"
+      adv()
+      pn = expect("T_IDENT", "the parent class name after 'extends'")
+      n["a"] = node("N_IDENT", pn[1])
+      n["a"]["name"] = pn[3]
+    header_end()
+    if not check("T_INDENT")
+      perr(peek(), "expected an indented block after 'class' on line {line} (indent the next line by 2 spaces; write 'pass' on an indented line for an empty class)")
+    adv()
+    forever
+      skip_nl()
+      if check("T_DEDENT")
+        adv()
+        stop
+      if check("T_EOF")
+        stop
+      if check("T_PASS")
+        adv()
+        end_stmt()
+      elif check("T_FUNCTION")
+        add(n["items"], parse_function())
+      elif check("T_IDENT")
+        f = parse_simple()
+        if f["kind"] != "N_ASSIGN" or f["a"]["kind"] != "N_IDENT" or f["op"] != "T_ASSIGN"
+          perr(t, "class bodies may only contain 'name = value' fields and functions")
+        add(n["items"], f)
+      else
+        perr(peek(), "unexpected {tok_desc(peek())} in class body (expected a field or function)")
+    give n
+  if tt == "T_TRY"
+    adv()
+    n = node("N_TRY", line)
+    header_end()
+    n["a"] = parse_block("'try'", line)
+    if not check("T_CATCH")
+      perr(peek(), "expected 'catch' after the 'try' block (opened on line {line}) but found {tok_desc(peek())}")
+    ct = adv()
+    if check("T_IDENT")
+      n["name"] = adv()[3]
+    header_end()
+    n["b"] = parse_block("'catch'", ct[1])
+    give n
+  if tt == "T_USE"
+    adv()
+    m = expect("T_IDENT", "a module name after 'use'")
+    n = node("N_USE", line)
+    n["name"] = m[3]
+    end_stmt()
+    give n
+  if tt == "T_ELSE" or tt == "T_ELIF" or tt == "T_CATCH"
+    perr(t, "unexpected '{t[3]}': it must come right after the matching if / try block, at the same indentation")
+  if tt == "T_INDENT"
+    perr(t, "unexpected indent: nothing above opens a block here (blocks start after if, elif, else, while, for, repeat, forever, function, class, try, catch)")
+  if tt == "T_DEDENT"
+    perr(t, "internal error: unexpected end of block")
+  give parse_simple()
+
+// ---- the whole program
+function parse_source(file, src)
+  FILE = file
+  if length(file) == 0 or core.slice(file, 0, 1) != "<"
+    UFN = []                                     // a new program forgets the functions of the last one
+  TOK = lex.tokenize(file, src, 1, true)
+  NTOK = length(TOK)
+  POS = 0
+  LOOPS = 0
+  FUNCS = 0
+  prog = node("N_BLOCK", 1)
+  forever
+    skip_nl()
+    if check("T_EOF")
+      stop
+    add(prog["items"], parse_statement())
+  give prog
+
+// ---- the dump of `caelix --ast`: an indented tree, `KIND @line attributes`, children labelled a: b: c: d: or in order
+function dump_node(n, ind, label, out)
+  if n == null
+    give null
+  kind = n["kind"]
+  s = core.pad_left("", ind * 2)
+  if label != null
+    s += label + ": "
+  ln = n["line"]
+  s += kind + " @{ln}"
+  if n["name"] != null
+    s += " name=" + lex.quote_text(n["name"])
+  if n["tname"] != null
+    s += " type=" + lex.quote_text(n["tname"])
+  if kind == "N_INT" or kind == "N_BOOL"
+    iv = n["i"]
+    s += " value={iv}"
+  elif kind == "N_ASSIGN" and n["i"] != 0
+    s += " let"
+  if kind == "N_FLOAT"
+    fv = n["f"]
+    s += " value={fv}"
+  if n["op"] != null
+    s += " op=" + n["op"]
+  if length(n["params"]) > 0
+    s += " params=[" + core.join(n["params"], " ") + "]"
+  add(out, s)
+  dump_node(n["a"], ind + 1, "a", out)
+  dump_node(n["b"], ind + 1, "b", out)
+  dump_node(n["c"], ind + 1, "c", out)
+  dump_node(n["d"], ind + 1, "d", out)
+  for item in n["items"]
+    dump_node(item, ind + 1, null, out)
+  give null
+
+function dump_ast(tree)
+  out = []
+  dump_node(tree, 0, null, out)
+  for entry in out
+    say entry

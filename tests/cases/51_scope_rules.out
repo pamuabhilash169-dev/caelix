@@ -1,0 +1,23 @@
+10
+inner gone: undefined variable 'inner'
+2
+3 12
+temp gone
+fresh scope 1
+fresh scope 2
+fresh scope 3
+later undefined
+6
+k=1 sq=1
+k=2 sq=4
+k=3 sq=9
+1 2 2
+local_only gone
+42
+3
+99
+7
+4
+made gone
+6
+9

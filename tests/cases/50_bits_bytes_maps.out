@@ -1,0 +1,20 @@
+8 15 6 1024 -4 -6 -1
+3 8 true
+-9223372036854775808 -1 240
+229468090618043 872894651 10 255
+cannot apply '&' to Float and Int
+shift count must be between 0 and 63, got 64
+cannot apply '~' to a value of type String
+[65, 195, 169] 3 Hi
+core.from_bytes: item 1 must be a byte from 1 to 255 (a String cannot hold 0)
+[0, 255, 10, 13, 0, 7] 6
+files.write_bytes: item 0 is not a byte (an Int from 0 to 255)
+3 hello
+
+stack overflow: recursion is too deep (limit 2000)
+6000
+bad depth rejected
+300 1 150 300 false
+298 -1 false false 300 3
+key1 key2 299
+44720

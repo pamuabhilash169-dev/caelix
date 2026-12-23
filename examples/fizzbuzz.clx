@@ -1,0 +1,9 @@
+for i in 1, 15
+  if i % 15 == 0
+    display "FizzBuzz"
+  elif i % 3 == 0
+    display "Fizz"
+  elif i % 5 == 0
+    display "Buzz"
+  else
+    display i

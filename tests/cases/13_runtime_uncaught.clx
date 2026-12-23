@@ -1,0 +1,2 @@
+display "before"
+x = 10 / 0

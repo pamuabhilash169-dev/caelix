@@ -1,0 +1,11 @@
+Apple Banana
+3
+["Mango", "Banana", "Orange"]
+["Kiwi", "Banana", "Orange"]
+Alex
+100
+{name: "Alex", health: 90, level: 6}
+["name", "health", "level"] true false
+Int Float String Bool Null List Map
+43 2.5 7!
+1

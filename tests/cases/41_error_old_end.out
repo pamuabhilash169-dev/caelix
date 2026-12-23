@@ -1,0 +1,3 @@
+Syntax error [41_error_old_end.clx:3:1]: 'end' is not used any more: blocks are closed by indentation. Delete this line.
+    3 | end
+      | ^

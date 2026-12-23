@@ -1,0 +1,4 @@
+say "hello"
+say 1, 2, 3 sep = "-"
+display "both", "work"
+say("paren")

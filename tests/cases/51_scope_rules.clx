@@ -1,0 +1,116 @@
+// variables created inside a block stay inside it; assignments to existing outer names update them
+x = 1
+if true
+  x = 2
+  inner = 10
+  display inner
+try
+  display inner
+catch e
+  display "inner gone:", e
+display x
+
+count = 0
+total = 0
+while count < 3
+  count += 1
+  temp = count * 2
+  total = total + temp
+display count, total
+try
+  display temp
+catch e
+  display "temp gone"
+
+// a variable created in one iteration is not there at the start of the next
+for i in 1, 3
+  try
+    display "seen", seen
+  catch e
+    display "fresh scope", i
+  seen = i
+
+// conditional definition does not leak
+flag = false
+if flag
+  later = 1
+try
+  display later
+catch e
+  display "later undefined"
+later = 5
+if true
+  later = 6
+display later
+
+// closures capture the right scope, including loop variables and body variables
+fns = []
+for k in 1, 3
+  sq = k * k
+  function show()
+    give "k={k} sq={sq}"
+  add(fns, show)
+for f in fns
+  display f()
+
+// functions: locals do not leak, outer variables are updated, late-defined outer names work
+counter = 0
+function bump()
+  counter += 1
+  local_only = counter
+  give local_only
+display bump(), bump(), counter
+try
+  display local_only
+catch e
+  display "local_only gone"
+
+function outer_user()
+  give late_var + 1
+late_var = 41
+display outer_user()
+
+function nested()
+  v = 1
+  function inc()
+    v += 1
+    w = v
+    give w
+  inc()
+  inc()
+  give v
+display nested()
+
+// typed variables in a block are block-local; untyped reassignment keeps the outer one
+n = 7
+if true
+  n: Int = 99
+  display n
+display n
+
+// try/catch scopes and loops inside catch
+res = 0
+try
+  fail "e1"
+catch err
+  res = 1
+  made = 2
+  for q in 1, 2
+    res += q
+display res
+try
+  display made
+catch e
+  display "made gone"
+
+// repeat/forever bodies
+acc = 0
+repeat 3 times
+  acc += 2
+  step = acc
+display acc
+forever
+  acc += 1
+  if acc > 8
+    stop
+display acc
