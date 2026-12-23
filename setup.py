@@ -127,12 +127,14 @@ def build_binary(out_path, lib_path):
         raise SystemExit("caelix: cannot find `ar` to build libcaelix.a (install binutils or LLVM tools)")
     if os.path.exists(lib_path):
         os.remove(lib_path)
-    result = run([ar, "rcs", lib_path] + lib_objects)
-    if result.returncode == 0 and static_ssl:
-        # merge OpenSSL into libcaelix.a, so programs built on the user's machine need no OpenSSL there
-        script = "open %s\n%ssave\nend\n" % (lib_path, "".join("addlib %s\n" % p for p in static_ssl))
-        result = subprocess.run([ar, "-M"], input=script, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                universal_newlines=True)
+    if not static_ssl:
+        result = run([ar, "rcs", lib_path] + lib_objects)
+    else:
+        # merge OpenSSL into libcaelix.a, so programs built on the user's machine need no OpenSSL there. Only commands
+        # that both GNU ar and llvm-ar (Android NDK) know: llvm-ar has no `open`.
+        script = ["create " + lib_path] + ["addmod " + o for o in lib_objects] + ["addlib " + p for p in static_ssl]
+        result = subprocess.run([ar, "-M"], input="\n".join(script + ["save", "end", ""]), stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, universal_newlines=True)
     if result.returncode != 0:
         raise SystemExit("caelix: building libcaelix.a failed\n%s" % result.stderr)
 
