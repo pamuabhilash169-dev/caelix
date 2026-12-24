@@ -167,6 +167,8 @@ tests/cases/55_string_ops_call.clx
 tests/cases/55_string_ops_call.out
 tests/cases/56_finally.clx
 tests/cases/56_finally.out
+tests/cases/57_int_fastpath.clx
+tests/cases/57_int_fastpath.out
 tests/cgen_test.sh
 tests/clxpm_test.sh
 tests/compile_test.sh

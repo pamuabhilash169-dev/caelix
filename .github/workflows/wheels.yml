@@ -19,8 +19,19 @@ jobs:
       - run: make
       - run: sh tests/native_test.sh
 
+  test-armv7:                   # 32-bit ARM under the QEMU emulator: GitHub has no ARMv7 machine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - run: >
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/src" -w /src gcc:14
+          sh -c "uname -m && make && sh tests/native_test.sh"
+
   wheels:                       # Linux, with OpenSSL built in
-    needs: test
+    needs: [test, test-armv7]
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +56,7 @@ jobs:
           path: wheelhouse/*.whl
 
   android:                      # built with the NDK directly: cibuildwheel has no 32-bit ARM
-    needs: test
+    needs: [test, test-armv7]
     strategy:
       fail-fast: false
       matrix:

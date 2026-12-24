@@ -92,7 +92,7 @@ function build_native(P, out)
   elif arch == "arm64"
     arch = "aarch64"
   part = out + ".payload"
-  files.write_bytes(part, native.generate(P, arch))
+  files.write_bytes(part, native.generate(P, arch, env_or("CAELIX_NO_INLINE", "") == ""))
   result = system.run("rm -f " + shq(out) + " && cat " + shq(runtime) + " " + shq(part) + " > " + shq(out) + " && chmod +x " + shq(out) + " 2>&1")
   system.run("rm -f " + shq(part))
   if result["code"] != 0

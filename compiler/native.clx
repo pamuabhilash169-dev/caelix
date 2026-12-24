@@ -52,7 +52,7 @@ function arm_epilogue(o)
 // ---- ARMv7 (32-bit, AAPCS), A32 instructions: r4 holds the frame pointer. The code starts at even addresses, so the
 // runtime's (usually Thumb) code switches instruction sets on call and return by itself (blx, pop {pc}).
 function v7_prologue(o)
-  le32(o, 0xE92D4010)      // push {r4, lr}       (the stack stays 8-byte aligned)
+  le32(o, 0xE92D4070)      // push {r4, r5, r6, lr}   (the stack stays 8-byte aligned)
   le32(o, 0xE1A04000)      // mov r4, r0
 
 // movw / movt: put a 32-bit number into register rd, 16 bits at a time
@@ -70,7 +70,342 @@ function v7_step(o, index)
   le32(o, 0xE12FFF3C)      // blx r12
 
 function v7_epilogue(o)
-  le32(o, 0xE8BD8010)      // pop {r4, pc}
+  le32(o, 0xE8BD8070)      // pop {r4, r5, r6, pc}
+
+// ---- the fast path ------------------------------------------------------------------------------------------------
+// Integer arithmetic and comparisons, constants, moves, local variables, branches and counting loops are done here in
+// machine code. Anything unusual (another type, overflow, an unset variable) goes to the runtime function instead,
+// which starts over, so behaviour and error messages are exactly the VM's. The layouts used below (a Value is 16
+// bytes: type at 0, payload at 8; VmFrame; Env) are checked when src/native.c is compiled.
+//
+// The same steps are written once, on these names; each processor maps them to its registers:
+//   B base of the registers r0, r1, ...   E an environment's variables   X, Y 64-bit operands   R 64-bit result
+//   S scratch      (x86-64: rax rcx rdx rsi rdi; ARM64: x9 x10 x11 x12 x13, x14; ARMv7: r0 r1 r2:r3 r12:lr r5:r6)
+T_NULL = 0
+V_BOOL = 1
+V_INT = 2
+V_UNSET = 11
+LIMIT = 4000            // largest byte offset the inline code uses; bigger functions just call the runtime
+X86 = {"F": 3, "B": 0, "E": 1, "X": 2, "Y": 6, "R": 7}
+A64 = {"F": 19, "B": 9, "E": 10, "X": 11, "Y": 12, "R": 13, "S": 14}
+V7 = {"F": 4, "B": 0, "E": 1, "X": 2, "Y": 12, "R": 5, "S": 12}
+V7HI = {"X": 3, "Y": 14, "R": 6}
+X86CC = {"eq": 4, "ne": 5, "ov": 0, "nov": 1, "lt": 12, "ge": 13, "le": 14, "gt": 15}
+ARMCC = {"eq": 0, "ne": 1, "ov": 6, "nov": 7, "lt": 11, "ge": 10, "le": 13, "gt": 12}
+
+function word_size(arch)
+  if arch == "arm"
+    give 4
+  give 8
+
+// load / store 32 bits at [base + off]
+function mem32(o, arch, store, reg, base, off)
+  if arch == "x86_64"
+    op = 0x8B
+    if store
+      op = 0x89
+    emit_bytes(o, [op, 128 + X86[reg] * 8 + X86[base]])
+    le32(o, off)
+  elif arch == "aarch64"
+    op = 0xB9400000
+    if store
+      op = 0xB9000000
+    le32(o, op | ((off $ 4) << 10) | (A64[base] << 5) | A64[reg])
+  else
+    op = 0xE5900000
+    if store
+      op = 0xE5800000
+    le32(o, op | (V7[base] << 16) | (V7[reg] << 12) | off)
+
+// load / store 64 bits (ARMv7: the two halves)
+function mem64(o, arch, store, reg, base, off)
+  if arch == "x86_64"
+    op = 0x8B
+    if store
+      op = 0x89
+    emit_bytes(o, [0x48, op, 128 + X86[reg] * 8 + X86[base]])
+    le32(o, off)
+  elif arch == "aarch64"
+    op = 0xF9400000
+    if store
+      op = 0xF9000000
+    le32(o, op | ((off $ 8) << 10) | (A64[base] << 5) | A64[reg])
+  else
+    op = 0xE5900000
+    if store
+      op = 0xE5800000
+    le32(o, op | (V7[base] << 16) | (V7[reg] << 12) | off)
+    le32(o, op | (V7[base] << 16) | (V7HI[reg] << 12) | (off + 4))
+
+// load a pointer
+function memp(o, arch, reg, base, off)
+  if arch == "arm"
+    mem32(o, arch, false, reg, base, off)
+  else
+    mem64(o, arch, false, reg, base, off)
+
+// R = a 64-bit constant given as two halves
+function constant(o, arch, low, high)
+  if arch == "x86_64"
+    emit_bytes(o, [0x48, 0xBF])
+    le32(o, low)
+    le32(o, high)
+  elif arch == "aarch64"
+    rd = A64["R"]
+    le32(o, 0xD2800000 | ((low & 65535) << 5) | rd)
+    le32(o, 0xF2A00000 | (((low >> 16) & 65535) << 5) | rd)
+    le32(o, 0xF2C00000 | ((high & 65535) << 5) | rd)
+    le32(o, 0xF2E00000 | (((high >> 16) & 65535) << 5) | rd)
+  else
+    v7_load(o, V7["R"], low)
+    v7_load(o, V7HI["R"], high)
+
+// a conditional jump to a label inside the function
+function branch_if(o, fixups, arch, cond, label)
+  if arch == "x86_64"
+    emit_bytes(o, [0x0F, 0x80 + X86CC[cond]])
+    add(fixups, [length(o), label, "rel"])
+    le32(o, 0)
+  else
+    add(fixups, [length(o), label, cond])
+    le32(o, 0)
+
+// if the 32-bit word at [base + off] is (cond "eq") or is not (cond "ne") `value`, go to label
+function check_word(o, fixups, arch, base, off, value, cond, label)
+  if arch == "x86_64"
+    emit_bytes(o, [0x83, 128 + 7 * 8 + X86[base]])        // cmp dword [base + off], value
+    le32(o, off)
+    add(o, value)
+  else
+    mem32(o, arch, false, "S", base, off)
+    if arch == "aarch64"
+      le32(o, 0x7100001F | (value << 10) | (A64["S"] << 5))
+    else
+      le32(o, 0xE3500000 | (V7["S"] << 16) | value)
+  branch_if(o, fixups, arch, cond, label)
+
+// go to label if the byte at [base + off] is zero (a Bool that is false)
+function check_false(o, fixups, arch, base, off, label)
+  if arch == "x86_64"
+    emit_bytes(o, [0x80, 128 + 7 * 8 + X86[base]])
+    le32(o, off)
+    add(o, 0)
+  elif arch == "aarch64"
+    le32(o, 0x39400000 | (off << 10) | (A64[base] << 5) | A64["S"])
+    le32(o, 0x7100001F | (A64["S"] << 5))
+  else
+    le32(o, 0xE5D00000 | (V7[base] << 16) | (V7["S"] << 12) | off)
+    le32(o, 0xE3500000 | (V7["S"] << 16))
+  branch_if(o, fixups, arch, "eq", label)
+
+// write the type tag of the value at [base + off]
+function set_tag(o, arch, base, off, tag)
+  if arch == "x86_64"
+    emit_bytes(o, [0xC7, 128 + X86[base]])
+    le32(o, off)
+    le32(o, tag)
+  elif arch == "aarch64"
+    le32(o, 0x52800000 | (tag << 5) | A64["S"])
+    mem32(o, arch, true, "S", base, off)
+  else
+    le32(o, 0xE3A00000 | (V7["S"] << 12) | tag)
+    mem32(o, arch, true, "S", base, off)
+
+// R = X + Y or X - Y; on signed overflow go to label (nothing is stored yet)
+function add_sub(o, fixups, arch, minus, label)
+  if arch == "x86_64"
+    emit_bytes(o, [0x48, 0x89, 0xD7])                     // mov rdi, rdx
+    if minus
+      emit_bytes(o, [0x48, 0x29, 0xF7])                   // sub rdi, rsi
+    else
+      emit_bytes(o, [0x48, 0x01, 0xF7])                   // add rdi, rsi
+  elif arch == "aarch64"
+    if minus
+      le32(o, 0xEB0C016D)                                 // subs x13, x11, x12
+    else
+      le32(o, 0xAB0C016D)                                 // adds x13, x11, x12
+  else
+    if minus
+      le32(o, 0xE052500C)                                 // subs r5, r2, r12
+      le32(o, 0xE0D3600E)                                 // sbcs r6, r3, lr
+    else
+      le32(o, 0xE092500C)                                 // adds r5, r2, r12
+      le32(o, 0xE0B3600E)                                 // adcs r6, r3, lr
+  branch_if(o, fixups, arch, "ov", label)
+
+// R = 1 if X <cond> Y (signed 64-bit) else 0
+function compare(o, arch, cond)
+  if arch == "x86_64"
+    emit_bytes(o, [0x48, 0x39, 0xF2])                     // cmp rdx, rsi
+    emit_bytes(o, [0x40, 0x0F, 0x90 + X86CC[cond], 0xC7])  // setcc dil
+    emit_bytes(o, [0x40, 0x0F, 0xB6, 0xFF])               // movzx edi, dil
+  elif arch == "aarch64"
+    le32(o, 0xEB0C017F)                                   // cmp x11, x12
+    le32(o, 0x9A9F07E0 | ((ARMCC[cond] ^ 1) << 12) | 13)  // cset x13, cond
+  else
+    test = cond
+    if cond == "eq" or cond == "ne"
+      le32(o, 0xE152000C)                                 // cmp r2, r12
+      le32(o, 0x0153000E)                                 // cmpeq r3, lr
+    elif cond == "lt" or cond == "ge"
+      le32(o, 0xE152000C)                                 // cmp r2, r12
+      le32(o, 0xE0D3500E)                                 // sbcs r5, r3, lr
+    else
+      // gt and le: compare the other way round (the flags of a two-word compare only give lt and ge)
+      le32(o, 0xE15C0002)                                 // cmp r12, r2
+      le32(o, 0xE0DE5003)                                 // sbcs r5, lr, r3
+      test = "lt"
+      if cond == "le"
+        test = "ge"
+    le32(o, 0xE3A05000)                                   // mov r5, #0
+    le32(o, (ARMCC[test] << 28) | 0x03A05001)             // mov<cond> r5, #1
+    le32(o, 0xE3A06000)                                   // mov r6, #0
+
+// B = the registers of this activation
+function load_base(o, arch)
+  memp(o, arch, "B", "F", 5 * word_size(arch))
+
+// E = the variables of the environment `depth` steps above the one instruction x runs in
+function load_vars(o, arch, x, depth)
+  p = word_size(arch)
+  if x["ev"] < 0
+    memp(o, arch, "E", "F", 2 * p)
+  else
+    memp(o, arch, "E", "F", 7 * p)
+    memp(o, arch, "E", "E", x["ev"] * p)
+  if depth > 0
+    for i in 1, depth
+      memp(o, arch, "E", "E", 0)           // ->parent
+  memp(o, arch, "E", "E", 5 * p)           // ->vals
+
+function copy_value(o, arch, to, to_off, from, from_off)
+  for half in [0, 8]
+    mem64(o, arch, false, "X", from, from_off + half)
+    mem64(o, arch, true, "X", to, to_off + half)
+
+function reg_off(r)
+  give r * 16
+
+function fits(list)
+  for v in list
+    if v * 16 + 16 > LIMIT
+      give false
+  give true
+
+function near(x, depth)
+  give depth <= 32 and x["ev"] * 8 < LIMIT
+
+COMPARES = {"T_LT": "lt", "T_GT": "gt", "T_LE": "le", "T_GE": "ge", "T_EQ": "eq", "T_NE": "ne"}
+
+// is there inline code for instruction x?
+function has_fast(x)
+  op = x["op"]
+  if op == "cint" or op == "cbool"
+    give fits([x["d"]])
+  if op == "mov"
+    give fits([x["d"], x["a"]])
+  if op == "bin"
+    t = x["tok"]
+    give (t == "T_PLUS" or t == "T_MINUS" or t in COMPARES) and fits([x["d"], x["a"], x["b"]])
+  if op == "br"
+    give fits([x["a"]])
+  if op == "rngtest"
+    give fits([x["d"], x["a"], x["b"], x["c"]])
+  if op == "rngstep"
+    give fits([x["a"], x["c"]])
+  if op == "load"
+    if length(x["cands"]) == 0
+      give false
+    c = x["cands"][0]
+    give fits([x["d"], c[1]]) and near(x, c[0])
+  if op == "store"
+    if length(x["cands"]) == 0
+      give false
+    c = x["cands"][0]
+    give c[2] == 0 and fits([x["a"], c[1]]) and near(x, c[0])
+  if op == "set"
+    give (x["flags"] & 4) == 0 and fits([x["a"], x["ref"][1]]) and near(x, x["ref"][0])
+  give false
+
+// inline code for x. Falls through when done; jumps to `slow` when the runtime has to take over.
+function fast_code(o, labels, fixups, arch, x, slow, next)
+  op = x["op"]
+  load_base(o, arch)
+  if op == "cint"
+    v = x["i"]
+    constant(o, arch, v & 4294967295, (v >> 32) & 4294967295)
+    set_tag(o, arch, "B", reg_off(x["d"]), V_INT)
+    mem64(o, arch, true, "R", "B", reg_off(x["d"]) + 8)
+  elif op == "cbool"
+    v = 0
+    if x["i"] != 0
+      v = 1
+    constant(o, arch, v, 0)
+    set_tag(o, arch, "B", reg_off(x["d"]), V_BOOL)
+    mem64(o, arch, true, "R", "B", reg_off(x["d"]) + 8)
+  elif op == "mov"
+    copy_value(o, arch, "B", reg_off(x["d"]), "B", reg_off(x["a"]))
+  elif op == "bin"
+    a = reg_off(x["a"])
+    b = reg_off(x["b"])
+    d = reg_off(x["d"])
+    check_word(o, fixups, arch, "B", a, V_INT, "ne", slow)
+    check_word(o, fixups, arch, "B", b, V_INT, "ne", slow)
+    mem64(o, arch, false, "X", "B", a + 8)
+    mem64(o, arch, false, "Y", "B", b + 8)
+    t = x["tok"]
+    if t == "T_PLUS" or t == "T_MINUS"
+      add_sub(o, fixups, arch, t == "T_MINUS", slow)
+      set_tag(o, arch, "B", d, V_INT)
+    else
+      compare(o, arch, COMPARES[t])
+      set_tag(o, arch, "B", d, V_BOOL)
+    mem64(o, arch, true, "R", "B", d + 8)
+  elif op == "br"
+    a = reg_off(x["a"])
+    no = "{next}f"
+    check_word(o, fixups, arch, "B", a, V_BOOL, "ne", slow)
+    check_false(o, fixups, arch, "B", a + 8, no)
+    jump(o, fixups, arch, 0, x["i"])
+    labels[no] = length(o)
+    jump(o, fixups, arch, 0, x["b"])
+  elif op == "rngtest"
+    // step > 0 (its high word is not negative; a step is never 0): i <= limit, else i >= limit
+    down = "{next}n"
+    stored = "{next}t"
+    check_word(o, fixups, arch, "B", reg_off(x["c"]) + 12, 0, "lt", down)
+    for way in ["le", "ge"]
+      if way == "ge"
+        labels[down] = length(o)
+      mem64(o, arch, false, "X", "B", reg_off(x["a"]) + 8)
+      mem64(o, arch, false, "Y", "B", reg_off(x["b"]) + 8)
+      compare(o, arch, way)
+      if way == "le"
+        jump(o, fixups, arch, 0, stored)
+    labels[stored] = length(o)
+    set_tag(o, arch, "B", reg_off(x["d"]), V_BOOL)
+    mem64(o, arch, true, "R", "B", reg_off(x["d"]) + 8)
+  elif op == "rngstep"
+    mem64(o, arch, false, "X", "B", reg_off(x["a"]) + 8)
+    mem64(o, arch, false, "Y", "B", reg_off(x["c"]) + 8)
+    add_sub(o, fixups, arch, false, slow)
+    mem64(o, arch, true, "R", "B", reg_off(x["a"]) + 8)
+  elif op == "load"
+    c = x["cands"][0]
+    off = c[1] * 16
+    load_vars(o, arch, x, c[0])
+    check_word(o, fixups, arch, "E", off, V_UNSET, "eq", slow)
+    copy_value(o, arch, "B", reg_off(x["d"]), "E", off)
+  elif op == "store"
+    c = x["cands"][0]
+    off = c[1] * 16
+    load_vars(o, arch, x, c[0])
+    if length(x["cands"]) > 1        // the value goes to the first candidate that already holds a variable
+      check_word(o, fixups, arch, "E", off, V_UNSET, "eq", slow)
+    copy_value(o, arch, "E", off, "B", reg_off(x["a"]))
+  else                               // set
+    load_vars(o, arch, x, x["ref"][0])
+    copy_value(o, arch, "E", x["ref"][1] * 16, "B", reg_off(x["a"]))
 
 // a jump to a label, filled in when every label's address is known; when = 0: always, else only if step returned `when`
 function jump(o, fixups, arch, when, label)
@@ -101,8 +436,13 @@ function patch(o, arch, fixups, labels)
     word = 0
     if arch == "x86_64"
       word = (target - (at + 4)) & 4294967295
+    elif length(f) == 3              // conditional (see branch_if)
+      if arch == "arm"
+        word = (ARMCC[f[2]] << 28) | 0x0A000000 | (((target - (at + 8)) >> 2) & 16777215)     // pc reads 8 bytes ahead
+      else
+        word = 0x54000000 | ((((target - at) >> 2) & 524287) << 5) | ARMCC[f[2]]
     elif arch == "arm"
-      word = 0xEA000000 | (((target - (at + 8)) >> 2) & 16777215)     // pc reads 8 bytes ahead
+      word = 0xEA000000 | (((target - (at + 8)) >> 2) & 16777215)
     else
       word = 0x14000000 | (((target - at) >> 2) & 67108863)
     o[at] = word & 255
@@ -110,7 +450,30 @@ function patch(o, arch, fixups, labels)
     o[at + 2] = (word >> 16) & 255
     o[at + 3] = (word >> 24) & 255
 
-function gen_func(o, arch, f)
+function call_step(o, arch, index)
+  if arch == "x86_64"
+    x86_step(o, index)
+  elif arch == "arm"
+    v7_step(o, index)
+  else
+    arm_step(o, index)
+
+// where to go after the runtime function returned
+function after_step(o, fixups, arch, x)
+  op = x["op"]
+  if op == "br"
+    jump(o, fixups, arch, 1, x["i"])
+    jump(o, fixups, arch, 0, x["b"])
+  elif op == "brsig"
+    jump(o, fixups, arch, 1, x["a"])
+    jump(o, fixups, arch, 2, x["b"])
+    jump(o, fixups, arch, 3, x["c"])
+  elif op == "rngstep" or op == "iternext"
+    jump(o, fixups, arch, 1, x["i"])
+  elif op == "return" or op == "retv"
+    jump(o, fixups, arch, 0, "end")
+
+function gen_func(o, arch, f, inline)
   labels = {}
   fixups = []
   if arch == "x86_64"
@@ -128,23 +491,19 @@ function gen_func(o, arch, f)
     elif op == "jmp"
       jump(o, fixups, arch, 0, x["i"])
     elif op != "nop"
-      if arch == "x86_64"
-        x86_step(o, index)
-      elif arch == "arm"
-        v7_step(o, index)
+      if inline and has_fast(x)
+        slow = "{index}s"
+        done = "{index}d"
+        fast_code(o, labels, fixups, arch, x, slow, "{index}")
+        if op != "br"
+          jump(o, fixups, arch, 0, done)
+        labels[slow] = length(o)
+        call_step(o, arch, index)
+        after_step(o, fixups, arch, x)
+        labels[done] = length(o)
       else
-        arm_step(o, index)
-      if op == "br"
-        jump(o, fixups, arch, 1, x["i"])
-        jump(o, fixups, arch, 0, x["b"])
-      elif op == "brsig"
-        jump(o, fixups, arch, 1, x["a"])
-        jump(o, fixups, arch, 2, x["b"])
-        jump(o, fixups, arch, 3, x["c"])
-      elif op == "rngstep" or op == "iternext"
-        jump(o, fixups, arch, 1, x["i"])
-      elif op == "return" or op == "retv"
-        jump(o, fixups, arch, 0, "end")
+        call_step(o, arch, index)
+        after_step(o, fixups, arch, x)
     index += 1
   labels["end"] = length(o)
   if arch == "x86_64"
@@ -161,14 +520,14 @@ function put_str(out, text)
   emit_bytes(out, data)
 
 // the payload (bytes) that follows the runtime in the executable; arch is "x86_64", "aarch64" or "arm"
-function generate(P, arch)
+function generate(P, arch, inline)
   if arch != "x86_64" and arch != "aarch64" and arch != "arm"
     fail "native: unsupported processor '{arch}' (x86_64, aarch64 and arm only)"
   code = []
   table = []
   for f in P["fns"]
     add(table, [length(f["code"]), length(code)])
-    gen_func(code, arch, f)
+    gen_func(code, arch, f, inline)
   out = []
   id = 1
   if arch == "aarch64"

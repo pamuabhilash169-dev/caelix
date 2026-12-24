@@ -7,6 +7,7 @@
  */
 #define _DEFAULT_SOURCE
 #include "ir.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/mman.h>
 
@@ -18,6 +19,13 @@
 #define ARCH_ID 3u
 #else
 #define ARCH_ID 0u
+#endif
+
+/* compiler/native.clx reads and writes these directly in its inline code */
+#if ARCH_ID
+_Static_assert(sizeof(Value) == 16 && offsetof(Value, as) == 8, "native.clx expects 16-byte Values");
+_Static_assert(V_BOOL == 1 && V_INT == 2 && V_UNSET == 11, "native.clx expects these type tags");
+_Static_assert(offsetof(Env, parent) == 0 && offsetof(Env, vals) == 5 * sizeof(void *), "native.clx expects this Env layout");
 #endif
 
 void vy_register_ir_module(const char *name, const char *path, const char *src, const void *irfn, const VycFrame *frame);

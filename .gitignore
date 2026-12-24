@@ -1,0 +1,4 @@
+*.o
+/caelix
+/libcaelix.a
+/caelix_test.*

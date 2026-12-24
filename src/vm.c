@@ -7,6 +7,7 @@
  * by the garbage collector: as in compiled code, the IR itself roots every value that is live across a call.
  */
 #include "ir.h"
+#include <stddef.h>
 #include <alloca.h>
 
 void (*vy_echo_hook)(Value v) = NULL;
@@ -79,6 +80,12 @@ struct VmFrame {
     IrFunc *F; Env *env; Value *retv; Sig sig;
     Value *regs, *av; Env **evs; int *marks; VycBuf *bufs; char ***dparts;
 };
+
+#if defined(__x86_64__) || defined(__aarch64__) || (defined(__arm__) && __ARM_ARCH >= 7)
+/* compiler/native.clx reads these fields directly */
+_Static_assert(offsetof(VmFrame, env) == 2 * sizeof(void *) && offsetof(VmFrame, regs) == 5 * sizeof(void *) &&
+               offsetof(VmFrame, evs) == 7 * sizeof(void *), "native.clx expects this VmFrame layout");
+#endif
 
 #define CUR(in) ((in)->ev < 0 ? f->env : f->evs[(in)->ev])
 #define R(x) f->regs[x]

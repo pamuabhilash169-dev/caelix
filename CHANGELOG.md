@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.12.0
+- Native builds do integer add, subtract and comparisons, constants, local variables, branches and counting loops directly in
+  machine code (x86-64, ARM64, ARMv7). On x86-64 an integer loop is about twice as fast as before. Everything else still
+  calls the runtime. `CAELIX_NO_INLINE=1 caelix build ...` turns this off.
+- CI also runs the native tests on 32-bit ARM under QEMU.
+
 ## 3.11.0
 - `finally`: runs after `try`/`catch` however they end; `catch` is optional when `finally` is there. An error that was not
   caught is raised again afterwards. `give`, `stop` or `skip` inside `finally` takes over. Works in the VM, tree-walker,
