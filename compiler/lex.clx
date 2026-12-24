@@ -15,7 +15,7 @@ BS = core.chr(92)        // backslash
 DQ = core.chr(34)        // double quote
 
 // ---- keywords: the word -> the name of its token
-KW = {"display": "T_DISPLAY", "say": "T_DISPLAY", "let": "T_LET", "mut": "T_MUT", "ask": "T_ASK", "if": "T_IF", "elif": "T_ELIF", "else": "T_ELSE", "while": "T_WHILE", "for": "T_FOR", "in": "T_IN", "repeat": "T_REPEAT", "forever": "T_FOREVER", "pass": "T_PASS", "skip": "T_SKIP", "stop": "T_STOP", "function": "T_FUNCTION", "give": "T_GIVE", "class": "T_CLASS", "try": "T_TRY", "catch": "T_CATCH", "use": "T_USE", "and": "T_AND", "or": "T_OR", "not": "T_NOT", "true": "T_TRUE", "false": "T_FALSE", "null": "T_NULL"}
+KW = {"display": "T_DISPLAY", "say": "T_DISPLAY", "let": "T_LET", "mut": "T_MUT", "ask": "T_ASK", "if": "T_IF", "elif": "T_ELIF", "else": "T_ELSE", "while": "T_WHILE", "for": "T_FOR", "in": "T_IN", "repeat": "T_REPEAT", "forever": "T_FOREVER", "pass": "T_PASS", "skip": "T_SKIP", "stop": "T_STOP", "function": "T_FUNCTION", "give": "T_GIVE", "class": "T_CLASS", "try": "T_TRY", "catch": "T_CATCH", "finally": "T_FINALLY", "use": "T_USE", "and": "T_AND", "or": "T_OR", "not": "T_NOT", "true": "T_TRUE", "false": "T_FALSE", "null": "T_NULL"}
 
 // ---- how a byte is written inside a quoted token text (the same escapes as the C dump)
 HEX = "0123456789abcdef"

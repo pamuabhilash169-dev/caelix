@@ -578,7 +578,7 @@ static const struct { const char *word, *hint; } alias_hints[] = {
 };
 
 static const char *keyword_names[] = {"if", "elif", "else", "while", "for", "repeat", "forever", "pass", "skip", "stop",
-    "function", "give", "class", "try", "catch", "use", "display", "ask", "extends", NULL};
+    "function", "give", "class", "try", "catch", "finally", "use", "display", "ask", "extends", NULL};
 
 const char *vy_keyword_hint(const char *word) {
     for (int i = 0; alias_hints[i].word; i++)
@@ -598,7 +598,7 @@ static Node *parse_simple(Parser *p) {
         /* a word on its own line followed by an indented block: someone's old or foreign block keyword */
         if (peek2(p)->type == T_NEWLINE && p->pos + 2 < p->n && p->t[p->pos + 2].type == T_INDENT) {
             const char *hint = vy_keyword_hint(t->text);
-            perr(p, t, "'%s' does not start a block%s%s%s (blocks start with if, elif, else, while, for, repeat, forever, function, class, try, catch)",
+            perr(p, t, "'%s' does not start a block%s%s%s (blocks start with if, elif, else, while, for, repeat, forever, function, class, try, catch, finally)",
                  t->text, hint ? " (" : "", hint ? hint : "", hint ? ")" : "");
         }
     }
@@ -823,12 +823,19 @@ static Node *parse_statement(Parser *p) {
             n = node_new(N_TRY, line);
             header_end(p);
             n->a = parse_block(p, "'try'", line);
-            if (!check(p, T_CATCH))
-                perr(p, peek(p), "expected 'catch' after the 'try' block (opened on line %d) but found %s", line, tok_desc(peek(p)));
-            Token *ct = adv(p);
-            if (check(p, T_IDENT)) n->name = vy_strdup(adv(p)->text);
-            header_end(p);
-            n->b = parse_block(p, "'catch'", ct->line);
+            if (!check(p, T_CATCH) && !check(p, T_FINALLY))
+                perr(p, peek(p), "expected 'catch' or 'finally' after the 'try' block (opened on line %d) but found %s", line, tok_desc(peek(p)));
+            if (check(p, T_CATCH)) {
+                Token *ct = adv(p);
+                if (check(p, T_IDENT)) n->name = vy_strdup(adv(p)->text);
+                header_end(p);
+                n->b = parse_block(p, "'catch'", ct->line);
+            }
+            if (check(p, T_FINALLY)) {
+                Token *ft = adv(p);
+                header_end(p);
+                n->c = parse_block(p, "'finally'", ft->line);
+            }
             return n;
         }
         case T_USE: {
@@ -839,11 +846,11 @@ static Node *parse_statement(Parser *p) {
             end_stmt(p);
             return n;
         }
-        case T_ELSE: case T_ELIF: case T_CATCH:
+        case T_ELSE: case T_ELIF: case T_CATCH: case T_FINALLY:
             perr(p, t, "unexpected '%s': it must come right after the matching if / try block, at the same indentation", t->text);
         case T_INDENT:
             perr(p, t, "unexpected indent: nothing above opens a block here (blocks start after if, elif, else, while, for, repeat, "
-                       "forever, function, class, try, catch)");
+                       "forever, function, class, try, catch, finally)");
         case T_DEDENT:
             perr(p, t, "internal error: unexpected end of block");
         default:

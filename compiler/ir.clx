@@ -219,6 +219,8 @@ function dump_inst(x)
     text += " " + sig_name(i)
   elif op == "try"
     text += " r{d}, body f{a}, catch f{b}"
+    if c > 0
+      text += ", finally f{c}"
   elif op == "brsig"
     text += " r{d}, give L{a}, stop L{b}, skip L{c}"
   elif op == "rngchk"

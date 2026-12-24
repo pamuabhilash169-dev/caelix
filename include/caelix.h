@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <setjmp.h>
 
-#define CAELIX_VERSION "3.10.0"
+#define CAELIX_VERSION "3.11.0"
 
 /* ---------------------------------------------------------------- memory.c */
 void *vy_malloc(size_t n);
@@ -49,7 +49,7 @@ typedef enum {
     /* keywords */
     T_DISPLAY, T_ASK, T_IF, T_ELIF, T_ELSE, T_WHILE, T_FOR, T_IN,
     T_REPEAT, T_FOREVER, T_PASS, T_SKIP, T_STOP, T_FUNCTION, T_GIVE, T_CLASS,
-    T_TRY, T_CATCH, T_USE, T_AND, T_OR, T_NOT, T_TRUE, T_FALSE, T_NULL, T_LET, T_MUT,
+    T_TRY, T_CATCH, T_FINALLY, T_USE, T_AND, T_OR, T_NOT, T_TRUE, T_FALSE, T_NULL, T_LET, T_MUT,
     /* operators */
     T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT, T_POW,
     T_EQ, T_NE, T_GT, T_LT, T_GE, T_LE,
@@ -435,6 +435,10 @@ Node *vyc_decl_class(const char *name, int line, int nitems, Node **items);
 void vyc_define_func(Env *cur, Env *where, int slot, Node *decl);                       /* closure over `cur`, stored in where->vals[slot] */
 void vyc_define_class(Env *cur, Env *where, int slot, Node *decl, const char *parent, int line);
 
+/* try with a finally block, shared by every engine. part(u, 0) runs the try block, 1 the catch block, 2 finally. */
+Sig vy_try_finally(Sig (*part)(void *u, int which), void *u, bool has_catch);
+/* the same for compiled C programs; handler may be NULL */
+Sig vyc_try_finally(Sig (*body)(Env *), Sig (*handler)(Env *), Sig (*fin)(Env *), Env *env);
 void vyc_ctx_init(ErrCtx *c);                          /* try/catch support */
 void vyc_ctx_unwind(ErrCtx *c);
 

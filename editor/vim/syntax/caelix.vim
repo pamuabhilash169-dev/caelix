@@ -2,7 +2,7 @@
 " Install: copy syntax/caelix.vim to ~/.vim/syntax/ and ftdetect/caelix.vim to ~/.vim/ftdetect/
 if exists("b:current_syntax") | finish | endif
 
-syn keyword caelixKeyword if elif else while for in repeat times forever pass skip stop function give class extends try catch use and or not
+syn keyword caelixKeyword if elif else while for in repeat times forever pass skip stop function give class extends try catch finally use and or not
 syn keyword caelixCommand display ask
 syn match   caelixCast "\<ask\s*(\zs\(int\|float\|bool\|str\)\ze)"
 syn match   caelixStrOp "\<\(uppercase\|lowercase\|capitalize\|shred\|reverse\|length\|ridiculous\)\ze\.[\"'{a-z]"

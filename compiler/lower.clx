@@ -196,7 +196,10 @@ function an_stmt(A, S, n)
     an_iteration(A, S, n["d"], n["name"])
   elif kind == "N_TRY"
     an_iteration(A, S, n["a"], null)
-    an_iteration(A, S, n["b"], n["name"])
+    if n["b"] != null
+      an_iteration(A, S, n["b"], n["name"])
+    if n["c"] != null
+      an_iteration(A, S, n["c"], null)
   elif kind == "N_FUNC"
     declare(S, n["name"])
     fact_add(A, S["id"], n["name"])               // a call can only happen after this ran
@@ -773,30 +776,44 @@ function lo_try(L, n)
   line = n["line"]
   P = L["P"]
   bf = ir.new_func(P, "try-body", "try")
-  cf = ir.new_func(P, "catch", "catch")
+  cf = null
+  if n["b"] != null
+    cf = ir.new_func(P, "catch", "catch")
+  ff = null
+  if n["c"] != null
+    ff = ir.new_func(P, "catch", "finally")
   // the try body: its own function, so that setjmp/longjmp unwinding behaves as in the interpreter
   R = new_lo(P, bf, L["scope"], false)
   lo_scoped(R, n["a"])
   emit_return(R, SIG_NONE, line)
-  // the catch clause: a scope holding the error message, statements run directly inside it
-  C = new_lo(P, cf, L["scope"], false)
-  B = SCOPES[n["b"]["scope"]]
-  saved = enter(C, B, n["b"]["line"])
-  if n["name"] != null
-    r = ir.new_reg(cf)
-    m = emit(C, "errmsg", line)
-    m["d"] = r
-    s = emit(C, "set", line)
-    s["ref"] = [0, slot_of(B, n["name"]), 0]
-    s["a"] = r
-  lo_items(C, n["b"])
-  leave(C, saved, line)
-  emit_return(C, SIG_NONE, line)
+  if cf != null
+    // the catch clause: a scope holding the error message, statements run directly inside it
+    C = new_lo(P, cf, L["scope"], false)
+    B = SCOPES[n["b"]["scope"]]
+    saved = enter(C, B, n["b"]["line"])
+    if n["name"] != null
+      r = ir.new_reg(cf)
+      m = emit(C, "errmsg", line)
+      m["d"] = r
+      s = emit(C, "set", line)
+      s["ref"] = [0, slot_of(B, n["name"]), 0]
+      s["a"] = r
+    lo_items(C, n["b"])
+    leave(C, saved, line)
+    emit_return(C, SIG_NONE, line)
+  if ff != null                       // the finally clause, like the try body
+    F = new_lo(P, ff, L["scope"], false)
+    lo_scoped(F, n["c"])
+    emit_return(F, SIG_NONE, line)
   sig = ir.new_reg(L["fn"])
   t = emit(L, "try", line)
   t["d"] = sig
   t["a"] = bf["id"]
-  t["b"] = cf["id"]
+  t["b"] = 0                          // 0 (the main function) means none
+  if cf != null
+    t["b"] = cf["id"]
+  if ff != null
+    t["c"] = ff["id"]
   lg = ir.new_label(L["fn"])
   ls = ir.new_label(L["fn"])
   lk = ir.new_label(L["fn"])

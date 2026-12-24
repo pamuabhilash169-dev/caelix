@@ -5,8 +5,8 @@ braces, no semicolons. Comments: `// line` and `/* block */`.
 
 ## Blocks and indentation
 A line that opens a block (`if`, `elif`, `else`, `while`, `for`, `repeat`, `forever`, `function`, `class`, `try`,
-`catch`) is followed by the block's lines, **indented by exactly 2 spaces more**. The block ends at the first line
-that is indented less. `elif`, `else` and `catch` go at the same indentation as their `if` / `try`.
+`catch`, `finally`) is followed by the block's lines, **indented by exactly 2 spaces more**. The block ends at the first line
+that is indented less. `elif`, `else`, `catch` and `finally` go at the same indentation as their `if` / `try`.
 
     if x == 5
       display "Done"
@@ -58,6 +58,8 @@ try / catch e                // e is the error message (String)
 use name                     // module (see below)
 add list, v   add map, k, v   remove list, v   remove map, k   read "file"   fail "message"
 x++    x--                   // same as x += 1 / x -= 1 (statements only)
+try / finally                  // finally always runs: after success, an error, give, stop or skip
+try / catch e / finally        // catch first, then finally
 ```
 
 ## Expressions

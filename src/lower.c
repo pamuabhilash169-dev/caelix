@@ -173,7 +173,8 @@ static void an_stmt(An *A, Scope *S, Node *n) {
         case N_FOR_EACH: an_expr(A, S, n->a, false); an_iteration(A, S, n->d, n->name); break;
         case N_TRY: {
             an_iteration(A, S, n->a, NULL);
-            an_iteration(A, S, n->b, n->name);
+            if (n->b) an_iteration(A, S, n->b, n->name);
+            if (n->c) an_iteration(A, S, n->c, NULL);
             break;
         }
         case N_FUNC:
@@ -604,14 +605,15 @@ static void lo_assign(Lo *L, Node *n) {
 static void lo_try(Lo *L, Node *n) {
     int line = n->line;
     IrFunc *bf = ir_func_new(L->P, IRF_TRYBODY, "try");
-    IrFunc *cf = ir_func_new(L->P, IRF_CATCH, "catch");
+    IrFunc *cf = n->b ? ir_func_new(L->P, IRF_CATCH, "catch") : NULL;
+    IrFunc *ff = n->c ? ir_func_new(L->P, IRF_CATCH, "finally") : NULL;
     {   /* the try body: its own function, so that setjmp/longjmp unwinding behaves as in the interpreter */
         Lo R = {0};
         R.P = L->P; R.fn = bf; R.scope = L->scope; R.base = L->scope; R.cur_ev = -1;
         lo_scoped(&R, n->a);
         emit_return(&R, SIG_NONE, line);
     }
-    {   /* the catch clause: a scope holding the error message, statements run directly inside it */
+    if (cf) {   /* the catch clause: a scope holding the error message, statements run directly inside it */
         Lo C = {0};
         C.P = L->P; C.fn = cf; C.scope = L->scope; C.base = L->scope; C.cur_ev = -1;
         Scope *B = n->b->lo_scope;
@@ -625,9 +627,15 @@ static void lo_try(Lo *L, Node *n) {
         leave(&C, e, line);
         emit_return(&C, SIG_NONE, line);
     }
+    if (ff) {   /* the finally clause, like the try body */
+        Lo F = {0};
+        F.P = L->P; F.fn = ff; F.scope = L->scope; F.base = L->scope; F.cur_ev = -1;
+        lo_scoped(&F, n->c);
+        emit_return(&F, SIG_NONE, line);
+    }
     int sig = ir_reg(L->fn);
     IrInst *t = emit(L, IR_TRY, line);
-    t->d = sig; t->a = bf->id; t->b = cf->id;
+    t->d = sig; t->a = bf->id; t->b = cf ? cf->id : 0; t->c = ff ? ff->id : 0;      /* 0 (the main function): none */
     int lg = ir_label(L->fn), ls = ir_label(L->fn), lk = ir_label(L->fn), lc = ir_label(L->fn);
     IrInst *bs = emit(L, IR_BRSIG, line);
     bs->d = sig; bs->a = lg; bs->b = ls; bs->c = lk;

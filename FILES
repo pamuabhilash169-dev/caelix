@@ -165,6 +165,8 @@ tests/cases/54_floor_division.clx
 tests/cases/54_floor_division.out
 tests/cases/55_string_ops_call.clx
 tests/cases/55_string_ops_call.out
+tests/cases/56_finally.clx
+tests/cases/56_finally.out
 tests/cgen_test.sh
 tests/clxpm_test.sh
 tests/compile_test.sh

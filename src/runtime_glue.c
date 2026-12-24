@@ -564,6 +564,9 @@ static Value load_module(const char *name, int line) {
     return m;
 }
 
+typedef struct { Node *n; Env *env; } TryNode;
+static Sig try_part(void *u, int which);
+
 static Sig exec(Node *n, Env *env) {
     gc_safepoint();
     switch (n->kind) {
@@ -696,6 +699,10 @@ static Sig exec(Node *n, Env *env) {
             define_class(env, n, n->a ? n->a->name : NULL, n->line);
             return SIG_NONE;
         case N_TRY: {
+            if (n->c) {
+                TryNode t = { n, env };
+                return vy_try_finally(try_part, &t, n->b != NULL);
+            }
             ErrCtx ctx;
             ctx_init(&ctx);
             vy_err_top = &ctx;
@@ -717,6 +724,77 @@ static Sig exec(Node *n, Env *env) {
         default:
             rt_error(n->line, "internal error: cannot execute node kind %d", n->kind);
     }
+}
+
+/* the tree-walker's three blocks */
+static Sig try_part(void *u, int which) {
+    TryNode *t = u;
+    Node *n = t->n;
+    if (which == 0) return exec_scoped(n->a, t->env);
+    if (which == 2) return exec_scoped(n->c, t->env);
+    Env *ce = env_new(t->env);
+    if (n->name) env_define(ce, n->name, v_str(vy_strdup(vy_err_msg)));
+    Sig s = exec_block(n->b, ce);
+    env_release(ce);
+    return s;
+}
+
+/* Runs try [catch] finally. An error that nothing caught is remembered while finally runs and raised again
+ * afterwards, with its own file and line. A give/stop/skip inside finally takes over (and drops the error). */
+Sig vy_try_finally(Sig (*part)(void *u, int which), void *u, bool has_catch) {
+    ErrCtx ctx;
+    volatile Sig sig = SIG_NONE;
+    volatile int stage = 0;                  /* 0: try block, 1: catch block */
+    char *volatile message = NULL;
+    const char *volatile file = NULL;
+    volatile int line = 0;
+    ctx_init(&ctx);
+    vy_err_top = &ctx;
+    if (setjmp(ctx.jb) == 0) {
+        sig = part(u, 0);
+        vy_err_top = ctx.prev;
+    } else {
+        const char *where = vy_current_file;
+        ctx_unwind(&ctx);
+        if (stage == 0 && has_catch) {
+            stage = 1;
+            ctx_init(&ctx);
+            vy_err_top = &ctx;
+            if (setjmp(ctx.jb) == 0) {
+                sig = part(u, 1);
+                vy_err_top = ctx.prev;
+            } else {                          /* the catch block failed too */
+                where = vy_current_file;
+                ctx_unwind(&ctx);
+                message = vy_strdup(vy_err_msg); line = vy_err_line; file = where;
+            }
+        } else {
+            message = vy_strdup(vy_err_msg); line = vy_err_line; file = where;
+        }
+    }
+    /* finally may call functions, which would overwrite a value that `give` is carrying out */
+    Value kept = ret_val;
+    int mark = root_top();
+    root_push(kept);
+    Sig over = part(u, 2);
+    root_restore(mark);
+    if (over != SIG_NONE) { free(message); return over; }
+    ret_val = kept;
+    if (message) {
+        char text[sizeof vy_err_msg];
+        snprintf(text, sizeof text, "%s", message);
+        free(message);
+        vy_current_file = file;
+        vy_runtime_error(line, "%s", text);
+    }
+    return sig;
+}
+
+typedef struct { Sig (*part[3])(Env *); Env *env; } CParts;
+static Sig c_part(void *u, int which) { CParts *p = u; return p->part[which](p->env); }
+Sig vyc_try_finally(Sig (*body)(Env *), Sig (*handler)(Env *), Sig (*fin)(Env *), Env *env) {
+    CParts p = { { body, handler, fin }, env };
+    return vy_try_finally(c_part, &p, handler != NULL);
 }
 
 /* --------------------------------------------------------------- API */
@@ -780,7 +858,7 @@ static void repl_next_indent(const char *buf, char *out, size_t cap) {
     }
     size_t n = strspn(last, " ");
     const char *w = last + n;
-    static const char *openers[] = {"if", "elif", "else", "while", "for", "repeat", "forever", "function", "class", "try", "catch", NULL};
+    static const char *openers[] = {"if", "elif", "else", "while", "for", "repeat", "forever", "function", "class", "try", "catch", "finally", NULL};
     size_t wl = 0;
     while (isalpha((unsigned char)w[wl]) || w[wl] == '_') wl++;
     for (int i = 0; openers[i]; i++)

@@ -28,6 +28,7 @@ static const char *const tok_names[] = {
     "T_CLASS",
     "T_TRY",
     "T_CATCH",
+    "T_FINALLY",
     "T_USE",
     "T_AND",
     "T_OR",

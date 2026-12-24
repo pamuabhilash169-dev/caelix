@@ -4,7 +4,7 @@
 #include <ctype.h>
 
 static const char *keywords[] = {"if", "elif", "else", "while", "for", "in", "repeat", "forever", "pass",
-    "skip", "stop", "function", "give", "class", "try", "catch", "use", "and", "or", "not", "let", "mut", NULL};
+    "skip", "stop", "function", "give", "class", "try", "catch", "finally", "use", "and", "or", "not", "let", "mut", NULL};
 static const char *cmds[] = {"display", "say", "ask", NULL};
 static const char *builtins[] = {"length", "type", "number", "string", "add", "remove", "keys", "has",
     "read", "fail", "exit", "quit", "is_a", NULL};

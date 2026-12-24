@@ -157,7 +157,7 @@ static void dump_inst(const IrInst *in, FILE *o) {
         case IR_BR: fprintf(o, " r%d, L%lld, L%d", in->a, in->i, in->b); break;
         case IR_SETRET: if (in->a >= 0) fprintf(o, " r%d", in->a); else fputs(" null", o); break;
         case IR_RETURN: fprintf(o, " %s", in->i == SIG_GIVE ? "give" : in->i == SIG_STOP ? "stop" : in->i == SIG_SKIP ? "skip" : "none"); break;
-        case IR_TRY: fprintf(o, " r%d, body f%d, catch f%d", in->d, in->a, in->b); break;
+        case IR_TRY: fprintf(o, " r%d, body f%d, catch f%d", in->d, in->a, in->b); if (in->c > 0) fprintf(o, ", finally f%d", in->c); break;
         case IR_BRSIG: fprintf(o, " r%d, give L%d, stop L%d, skip L%d", in->d, in->a, in->b, in->c); break;
         case IR_RNGCHK: fprintf(o, " r%d, r%d, %s", in->a, in->b, in->c >= 0 ? "step" : "nostep"); if (in->c >= 0) fprintf(o, " r%d", in->c); break;
         case IR_RNGTEST: fprintf(o, " r%d, i=r%d limit=r%d step=r%d", in->d, in->a, in->b, in->c); break;
@@ -262,7 +262,7 @@ int ir_verify(const IrProgram *p, char *err, size_t errn) {
                 case IR_RNGSTEP: case IR_ITERNEXT: LAB(in->i); break;
                 case IR_BRSIG: LAB(in->a); LAB(in->b); LAB(in->c); break;
                 case IR_TRY:
-                    if (in->a < 0 || in->a >= p->nfns || in->b < 0 || in->b >= p->nfns) { free(defined); return vfail(err, errn, f, i, "bad function id"); }
+                    if (in->a < 0 || in->a >= p->nfns || in->b < 0 || in->b >= p->nfns || in->c < 0 || in->c >= p->nfns) { free(defined); return vfail(err, errn, f, i, "bad function id"); }
                     break;
                 case IR_ENVPUSH: if (!in->frame) { free(defined); return vfail(err, errn, f, i, "no frame"); } depth++; break;
                 case IR_ENVPOP: depth--; break;

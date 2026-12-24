@@ -30,7 +30,7 @@
     "numbers": { "name": "constant.numeric.caelix", "match": "\\b\\d+(\\.\\d+)?([eE][+-]?\\d+)?\\b" },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.caelix", "match": "\\b(if|elif|else|while|for|in|repeat|times|forever|pass|skip|stop|function|give|class|extends|try|catch|use)\\b" },
+        { "name": "keyword.control.caelix", "match": "\\b(if|elif|else|while|for|in|repeat|times|forever|pass|skip|stop|function|give|class|extends|try|catch|finally|use)\\b" },
         { "name": "keyword.operator.logical.caelix", "match": "\\b(and|or|not)\\b" },
         { "match": "\\b(ask)\\s*(\\()(int|float|bool|str)(\\))",
           "captures": { "1": { "name": "support.function.builtin.caelix" }, "3": { "name": "storage.type.caelix" } } },

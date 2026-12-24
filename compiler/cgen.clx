@@ -4,7 +4,7 @@
 // Note: `{` in a C string literal is written \{ so that Caelix does not interpolate it.
 use core
 
-VERSION = "3.10.0"      // must match CAELIX_VERSION in include/caelix.h
+VERSION = "3.11.0"      // must match CAELIX_VERSION in include/caelix.h
 BS = core.chr(92)
 DQ = core.chr(34)
 DIGITS = "0123456789abcdef"
@@ -341,6 +341,12 @@ function gen_inst(o, x)
   elif op == "return"
     sig = SIGS[i]
     add(o, "  return {sig};")
+  elif op == "try" and c > 0
+    env = envx(ev, 0)
+    handler = "NULL"
+    if b > 0
+      handler = "vyf_{b}"
+    add(o, "  r{d} = vyc_mkint((long long)vyc_try_finally(vyf_{a}, {handler}, vyf_{c}, {env}));")
   elif op == "try"
     env = envx(ev, 0)
     add(o, "  \{ ErrCtx ctx; Sig s_; vyc_ctx_init(&ctx); vy_err_top = &ctx;")

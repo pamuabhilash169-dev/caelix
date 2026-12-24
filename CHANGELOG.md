@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.11.0
+- `finally`: runs after `try`/`catch` however they end; `catch` is optional when `finally` is there. An error that was not
+  caught is raised again afterwards. `give`, `stop` or `skip` inside `finally` takes over. Works in the VM, tree-walker,
+  C builds and native builds. `finally` is now a reserved word.
+
 ## 3.10.0
 - Wheels include HTTPS: OpenSSL 3.5.10 (Apache-2.0 licence) is built into `caelix` and `libcaelix.a`. A new OpenSSL security
   release needs new wheels. Certificates are also looked up in the usual Linux, Termux and Android places.

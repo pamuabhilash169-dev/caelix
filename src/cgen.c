@@ -186,6 +186,12 @@ static void gen_inst(FILE *o, const IrProgram *P, const IrFunc *F, const IrInst 
             break;
         case IR_RETURN: fprintf(o, "  return %s;\n", in->i == SIG_GIVE ? "SIG_GIVE" : in->i == SIG_STOP ? "SIG_STOP" : in->i == SIG_SKIP ? "SIG_SKIP" : "SIG_NONE"); break;
         case IR_TRY:
+            if (in->c > 0) {
+                char handler[32] = "NULL";
+                if (in->b) snprintf(handler, sizeof handler, "vyf_%d", in->b);
+                fprintf(o, "  r%d = vyc_mkint((long long)vyc_try_finally(vyf_%d, %s, vyf_%d, %s));\n", in->d, in->a, handler, in->c, ENVX(ev, 0));
+                break;
+            }
             fprintf(o, "  { ErrCtx ctx; Sig s_; vyc_ctx_init(&ctx); vy_err_top = &ctx;\n"
                        "    if (setjmp(ctx.jb) == 0) { s_ = vyf_%d(%s); vy_err_top = ctx.prev; }\n"
                        "    else { vyc_ctx_unwind(&ctx); s_ = vyf_%d(%s); }\n"

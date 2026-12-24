@@ -37,7 +37,7 @@ USE_HINT = "did you mean 'use'?"
 NULL_HINT = "did you mean 'null'?"
 VAR_HINT = "variables are created by assigning: name = value"
 ALIAS_HINTS = {"print": DISPLAY_HINT, "println": DISPLAY_HINT, "echo": DISPLAY_HINT, "puts": DISPLAY_HINT, "printf": DISPLAY_HINT, "input": "did you mean 'ask'?", "def": FUNCTION_HINT, "func": FUNCTION_HINT, "fn": FUNCTION_HINT, "fun": FUNCTION_HINT, "return": "did you mean 'give'?", "break": "did you mean 'stop'?", "continue": "did you mean 'skip'?", "elseif": "did you mean 'elif'?", "elsif": "did you mean 'elif'?", "end": BLOCKS_HINT, "endif": BLOCKS_HINT, "endwhile": BLOCKS_HINT, "endfor": BLOCKS_HINT, "endfunction": BLOCKS_HINT, "fi": BLOCKS_HINT, "done": BLOCKS_HINT, "loop": "'loop' was renamed to 'forever'", "pass": "use 'pass' on its own line", "import": USE_HINT, "include": USE_HINT, "require": USE_HINT, "nil": NULL_HINT, "none": NULL_HINT, "None": NULL_HINT, "True": "did you mean 'true'?", "False": "did you mean 'false'?", "let": VAR_HINT, "var": VAR_HINT, "const": VAR_HINT, "switch": "use if / elif / else", "do": "start the block on the next line", "then": "start the block on the next line"}
-KEYWORD_NAMES = ["if", "elif", "else", "while", "for", "repeat", "forever", "pass", "skip", "stop", "function", "give", "class", "try", "catch", "use", "display", "ask", "extends"]
+KEYWORD_NAMES = ["if", "elif", "else", "while", "for", "repeat", "forever", "pass", "skip", "stop", "function", "give", "class", "try", "catch", "finally", "use", "display", "ask", "extends"]
 
 // ---- tokens
 function peek()
@@ -656,7 +656,7 @@ function parse_simple()
       part = ""
       if hint != null
         part = " (" + hint + ")"
-      perr(t, "'{t[3]}' does not start a block{part} (blocks start with if, elif, else, while, for, repeat, forever, function, class, try, catch)")
+      perr(t, "'{t[3]}' does not start a block{part} (blocks start with if, elif, else, while, for, repeat, forever, function, class, try, catch, finally)")
 
   if t[0] == "T_IDENT" and nx[0] == "T_COLON"
     adv()
@@ -883,13 +883,18 @@ function parse_statement()
     n = node("N_TRY", line)
     header_end()
     n["a"] = parse_block("'try'", line)
-    if not check("T_CATCH")
-      perr(peek(), "expected 'catch' after the 'try' block (opened on line {line}) but found {tok_desc(peek())}")
-    ct = adv()
-    if check("T_IDENT")
-      n["name"] = adv()[3]
-    header_end()
-    n["b"] = parse_block("'catch'", ct[1])
+    if not check("T_CATCH") and not check("T_FINALLY")
+      perr(peek(), "expected 'catch' or 'finally' after the 'try' block (opened on line {line}) but found {tok_desc(peek())}")
+    if check("T_CATCH")
+      ct = adv()
+      if check("T_IDENT")
+        n["name"] = adv()[3]
+      header_end()
+      n["b"] = parse_block("'catch'", ct[1])
+    if check("T_FINALLY")
+      ft = adv()
+      header_end()
+      n["c"] = parse_block("'finally'", ft[1])
     give n
   if tt == "T_USE"
     adv()
@@ -898,10 +903,10 @@ function parse_statement()
     n["name"] = m[3]
     end_stmt()
     give n
-  if tt == "T_ELSE" or tt == "T_ELIF" or tt == "T_CATCH"
+  if tt == "T_ELSE" or tt == "T_ELIF" or tt == "T_CATCH" or tt == "T_FINALLY"
     perr(t, "unexpected '{t[3]}': it must come right after the matching if / try block, at the same indentation")
   if tt == "T_INDENT"
-    perr(t, "unexpected indent: nothing above opens a block here (blocks start after if, elif, else, while, for, repeat, forever, function, class, try, catch)")
+    perr(t, "unexpected indent: nothing above opens a block here (blocks start after if, elif, else, while, for, repeat, forever, function, class, try, catch, finally)")
   if tt == "T_DEDENT"
     perr(t, "internal error: unexpected end of block")
   give parse_simple()

@@ -64,6 +64,13 @@ static __attribute__((noinline)) Sig vm_try(IrFunc *body, IrFunc *handler, Env *
     return s;
 }
 
+typedef struct { IrFunc *part[3]; Env *env; } VmParts;
+static Sig vm_part(void *u, int which) { VmParts *p = u; return vm_exec(p->part[which], p->env, NULL); }
+static __attribute__((noinline)) Sig vm_finally(IrFunc **fns, const IrInst *in, Env *env) {
+    VmParts p = { { fns[in->a], in->b ? fns[in->b] : NULL, fns[in->c] }, env };
+    return vy_try_finally(vm_part, &p, in->b != 0);
+}
+
 static inline Env *env_up(Env *e, int depth) { while (depth-- > 0) e = e->parent; return e; }
 
 /* one activation. `step` comes first: machine code made by compiler/native.clx calls it through the frame pointer. */
@@ -180,7 +187,10 @@ static inline __attribute__((always_inline)) int vm_one(VmFrame *f, IrInst *in, 
         case IR_BR: return vyc_truthy(R(in->a)) ? 1 : 2;
         case IR_SETRET: vyc_set_ret(in->a >= 0 ? R(in->a) : v_null()); break;
         case IR_RETURN: f->sig = (Sig)in->i; return 1;
-        case IR_TRY: R(in->d) = vyc_mkint((long long)vm_try(f->F->prog->fns[in->a], f->F->prog->fns[in->b], CUR(in))); break;
+        case IR_TRY:
+            R(in->d) = vyc_mkint((long long)(in->c > 0 ? vm_finally(f->F->prog->fns, in, CUR(in))
+                                                       : vm_try(f->F->prog->fns[in->a], f->F->prog->fns[in->b], CUR(in))));
+            break;
         case IR_BRSIG:
             switch ((int)R(in->d).as.i) {
                 case SIG_GIVE: return 1;

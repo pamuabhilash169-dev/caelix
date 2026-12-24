@@ -8,7 +8,7 @@ static const Kw kws[] = {
     {"while", T_WHILE}, {"for", T_FOR}, {"in", T_IN},
     {"repeat", T_REPEAT}, {"forever", T_FOREVER}, {"pass", T_PASS}, {"skip", T_SKIP}, {"stop", T_STOP},
     {"function", T_FUNCTION}, {"give", T_GIVE}, {"class", T_CLASS},
-    {"try", T_TRY}, {"catch", T_CATCH}, {"use", T_USE},
+    {"try", T_TRY}, {"catch", T_CATCH}, {"finally", T_FINALLY}, {"use", T_USE},
     {"and", T_AND}, {"or", T_OR}, {"not", T_NOT},
     {"true", T_TRUE}, {"false", T_FALSE}, {"null", T_NULL}, {NULL, 0}
 };
