@@ -1,0 +1,99 @@
+// finally always runs: after success, errors, give, stop, skip, and errors inside catch
+try
+  say "body"
+catch e
+  say "not reached", e
+finally
+  say "finally after success"
+
+try
+  say 1 / 0
+catch e
+  say "caught:", e
+finally
+  say "finally after catch"
+
+function gives()
+  try
+    give "from try"
+  finally
+    say "finally before the give leaves"
+say gives()
+
+function helper()
+  give "noise"
+function keeps_value()
+  try
+    give "kept"
+  finally
+    x = helper()
+say keeps_value()
+
+function overrides()
+  try
+    give "try"
+  finally
+    give "finally"
+say overrides()
+
+function swallows()
+  try
+    fail "lost"
+  finally
+    give "finally wins over the error"
+say swallows()
+
+for i in 1, 4
+  try
+    if i == 2
+      skip
+    if i == 3
+      stop
+    say "item", i
+  finally
+    say "cleanup", i
+
+try
+  try
+    fail "inner"
+  finally
+    say "inner finally"
+catch e
+  say "outer caught:", e
+
+try
+  try
+    fail "first"
+  catch e
+    fail "second, after {e}"
+  finally
+    say "finally after a failing catch"
+catch e
+  say "outer caught:", e
+
+count = 0
+for i in 1, 3000
+  try
+    try
+      fail "x{i}"
+    finally
+      count += 1
+  catch e
+    junk = [e, e, e]
+say "count", count
+
+n = 0
+try
+  n = 1
+finally
+  n += 1
+say n
+
+function boom()
+  try
+    say "about to fail"
+    say [1][5]
+  finally
+    say "last words"
+boom()
+say "not reached"

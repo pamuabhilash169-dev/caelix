@@ -1,0 +1,23 @@
+body
+finally after success
+caught: division by zero
+finally after catch
+finally before the give leaves
+from try
+kept
+finally
+finally wins over the error
+item 1
+cleanup 1
+cleanup 2
+cleanup 3
+inner finally
+outer caught: inner
+finally after a failing catch
+outer caught: second, after first
+count 3000
+2
+about to fail
+last words
+Runtime error [56_finally.clx:95]: index 5 out of range (length 1)
+   95 |     say [1][5]
