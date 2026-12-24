@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.13.0
+- `caelix` is built with link-time optimisation (not `libcaelix.a`). With gcc on x86-64, function-heavy programs run about
+  10-25% faster on the VM and in native builds. `make LTO=0` (or `CAELIX_LTO=0` for pip) turns it off.
+- `bench/`: benchmarks; `sh bench/run.sh` times them on the VM, a native build and a C build.
+
 ## 3.12.0
 - Native builds do integer add, subtract and comparisons, constants, local variables, branches and counting loops directly in
   machine code (x86-64, ARM64, ARMv7). On x86-64 an integer loop is about twice as fast as before. Everything else still

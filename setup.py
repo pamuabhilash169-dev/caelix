@@ -118,10 +118,14 @@ def build_binary(out_path, lib_path):
         objects.append(obj)
         if os.path.basename(src) not in ("main.c", "compiler.c", "cgen.c"):       # the front-ends are not part of the runtime
             lib_objects.append(obj)
-    cmd = cc + objects + static_ssl + ["-o", out_path] + ldflags + link_libs
-    result = run(cmd)
-    if result.returncode != 0:
-        raise SystemExit("caelix: linking failed\n$ %s\n%s" % (" ".join(shlex.quote(c) for c in cmd), result.stderr))
+    plain = cc + objects + static_ssl + ["-o", out_path] + ldflags + link_libs
+    # link-time optimisation for the program only (libcaelix.a keeps ordinary objects); fall back if unsupported
+    sources = [os.path.join(HERE, "src", n + ".c") for n in SOURCES]
+    lto = cc + cflags + ["-flto"] + sources + static_ssl + ["-o", out_path] + ldflags + link_libs
+    if os.environ.get("CAELIX_LTO") == "0" or run(lto).returncode != 0:
+        result = run(plain)
+        if result.returncode != 0:
+            raise SystemExit("caelix: linking failed\n$ %s\n%s" % (" ".join(shlex.quote(c) for c in plain), result.stderr))
     ar = shutil.which(os.environ.get("AR", "ar")) or shutil.which("llvm-ar")
     if not ar:
         raise SystemExit("caelix: cannot find `ar` to build libcaelix.a (install binutils or LLVM tools)")

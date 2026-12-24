@@ -1,0 +1,9 @@
+// method calls and fields
+class Counter
+  total = 0
+  function bump(x)
+    self.total += x
+c = Counter()
+for i in 1, 2000000
+  c.bump(i)
+say c.total

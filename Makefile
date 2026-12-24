@@ -37,8 +37,12 @@ LIBOBJ  := $(filter-out src/main.o src/compiler.o src/cgen.o,$(OBJ))
 
 all: caelix libcaelix.a
 
+# The program itself is built with link-time optimisation (function calls get much faster). libcaelix.a is not: its
+# objects must stay usable by a newer compiler. `make LTO=0` turns it off; a compiler without LTO falls back by itself.
+LTO ?= 1
 caelix: $(OBJ)
-	$(CC) $(OBJ) -o $@ $(LDLIBS)
+	@if [ "$(LTO)" = 1 ]; then echo "linking caelix with LTO"; $(CC) $(CFLAGS) -flto $(SRC) -o $@ $(LDLIBS) && exit 0; \
+	  echo "LTO did not work with this compiler; linking without it"; fi; $(CC) $(OBJ) -o $@ $(LDLIBS)
 
 libcaelix.a: $(LIBOBJ)
 	rm -f $@

@@ -1,0 +1,5 @@
+// integer loop
+total = 0
+for i in 1, 30000000
+  total += i % 7
+say total

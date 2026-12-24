@@ -5,7 +5,7 @@
 cd "$(dirname "$0")/.." || exit 1
 export LC_ALL=C
 list() {
-    find src include compiler stdlib tests examples tools -type f ! -name '*.o' ! -name 'caelix_test.*' ! -name '*.pyc' | sort
+    find src include compiler stdlib tests examples tools bench -type f ! -name '*.o' ! -name 'caelix_test.*' ! -name '*.pyc' | sort
 }
 if [ "$1" = "--write" ]; then list > FILES; echo "FILES: $(wc -l < FILES) entries"; exit 0; fi
 [ -f FILES ] || { echo "check: FILES is missing; extract the release again into a new folder"; exit 1; }

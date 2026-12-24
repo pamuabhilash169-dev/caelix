@@ -12,6 +12,7 @@ recursive-include python *.py
 prune tests/__pycache__
 global-exclude *.o
 include FILES
+recursive-include bench *.clx *.sh
 include tools/check_tree.sh
 include tools/build_openssl.sh
 include tools/build_android_wheel.sh

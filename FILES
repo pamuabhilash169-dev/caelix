@@ -1,3 +1,8 @@
+bench/fib.clx
+bench/list.clx
+bench/loop.clx
+bench/object.clx
+bench/run.sh
 compiler/cgen.clx
 compiler/front.clx
 compiler/ir.clx

@@ -1,0 +1,9 @@
+// list writes and reads
+items = []
+for i in 1, 1000000
+  add(items, i)
+total = 0
+for k in 1, 5
+  for x in items
+    total += x
+say total
