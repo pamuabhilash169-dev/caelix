@@ -1,0 +1,55 @@
+# Builds Caelix IDLE as one file that needs nothing installed: Windows .exe and Linux program.
+name: idle
+on:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04           # an older glibc, so the file runs on more systems
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev xvfb
+      - run: make LTO=0 caelix
+      - run: pip install pyinstaller==6.16.0
+      - run: >
+          pyinstaller --onefile --windowed --name CaelixIDLE
+          --add-binary "caelix:caelix" --add-data "stdlib:caelix/stdlib" idle/caelix_idle.py
+      - run: xvfb-run -a dist/CaelixIDLE --selftest
+      - uses: actions/upload-artifact@v4
+        with: { name: CaelixIDLE-linux, path: dist/CaelixIDLE }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf input
+      - uses: actions/checkout@v5
+      - uses: cygwin/cygwin-install-action@v6     # Caelix needs a POSIX layer on Windows
+        with:
+          packages: gcc-core,make,libssl-devel,ca-certificates
+      - name: Build caelix.exe and collect its DLLs
+        shell: C:\cygwin\bin\bash.exe --login --norc -eo pipefail -o igncr '{0}'
+        run: |
+          cd "$(cygpath "$GITHUB_WORKSPACE")"
+          make LTO=0 CC="gcc -D_GNU_SOURCE" caelix
+          mkdir pkg
+          cp caelix.exe pkg/
+          ldd caelix.exe | awk '$3 ~ /^\/usr\/bin\// {print $3}' | xargs -I{} cp {} pkg/
+          cp /etc/pki/tls/certs/ca-bundle.crt pkg/
+          ls pkg
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install pyinstaller==6.16.0
+      - run: >
+          pyinstaller --onefile --windowed --name CaelixIDLE
+          --add-binary "pkg/*.exe;caelix" --add-binary "pkg/*.dll;caelix" --add-data "pkg/ca-bundle.crt;caelix"
+          --add-data "stdlib;caelix/stdlib" idle/caelix_idle.py
+      - name: Self-test the .exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\CaelixIDLE.exe -ArgumentList '--selftest' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "self-test timed out" }
+          if ($p.ExitCode -ne 0) { throw "self-test failed with $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: CaelixIDLE-windows, path: dist/CaelixIDLE.exe }

@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <sys/mman.h>
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(__CYGWIN__)     /* Windows passes arguments differently */
 #define ARCH_ID 1u
 #elif defined(__aarch64__)
 #define ARCH_ID 2u
