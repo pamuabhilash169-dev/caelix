@@ -69,6 +69,7 @@ test: caelix libcaelix.a
 	sh tests/lowerer_test.sh
 	sh tests/cgen_test.sh
 	sh tests/native_test.sh
+	sh tests/pixels_test.sh
 	sh tests/run_tests.sh
 	CAELIX_GC_STRESS=1 sh tests/run_tests.sh
 	sh tests/compile_test.sh

@@ -127,7 +127,7 @@ static void shq(Buf *b, const char *s) {           /* single-quote for /bin/sh *
 
 /* `caelix build --native`: the compiler written in Caelix (compiler/main.clx) runs on this VM and writes the
  * machine code itself; no C compiler is involved. */
-#if defined(__x86_64__) && !defined(__CYGWIN__)     /* Windows passes arguments differently */
+#if defined(__x86_64__)
 #define NATIVE_ARCH "x86_64"
 #elif defined(__aarch64__)
 #define NATIVE_ARCH "aarch64"

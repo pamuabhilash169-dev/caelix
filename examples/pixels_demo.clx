@@ -1,0 +1,31 @@
+// every widget of pixels in one small program:  caelix examples/pixels_demo.clx
+use pixels
+
+pixels.title("Pixels demo")
+name = pixels.input("Your name")
+colour = pixels.select("Colour", ["tomato", "royalblue", "seagreen"])
+size = pixels.slider("Dot size", 5, 40)
+shout = pixels.checkbox("Shout")
+out = pixels.text("Tap the drawing, or press Greet.")
+board = pixels.canvas(320, 200)
+count = 0
+
+function greet()
+  words = "Hello {name.value}!"
+  if shout.value
+    words = uppercase(words)
+  out.value = words
+
+function dot(x, y)
+  count += 1
+  board.circle(x, y, size.value, colour.value)
+  out.value = "{count} dots"
+
+function wipe()
+  count = 0
+  board.clear()
+
+name.on = greet          // pressing Enter in the box
+board.on = dot           // tapping the drawing
+pixels.row([pixels.button("Greet", greet), pixels.button("Clear", wipe)])
+pixels.show()

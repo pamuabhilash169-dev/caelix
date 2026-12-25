@@ -114,6 +114,7 @@ static Value n_accept(Value *a, int n, int line) {
     (void)n;
     int fd = get_fd(a[0], line);
     int c;
+    fflush(stdout);                 /* show what was printed before waiting, also into a pipe or file */
     for (;;) {
         c = accept(fd, NULL, NULL);
         if (c >= 0) break;

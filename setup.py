@@ -200,7 +200,7 @@ with open(os.path.join(HERE, "README.md"), encoding="utf-8") as f:
 setup(
     name=DIST_NAME,
     version=read_version(),
-    description="Caelix: a small programming language written in C: interpreter, REPL and native compiler (display, ask, classes, modules).",
+    description="Caelix: a small programming language with a self-hosted compiler, native builds and a GUI library.",
     long_description=LONG_DESCRIPTION,
     long_description_content_type="text/markdown",
     license="MIT",

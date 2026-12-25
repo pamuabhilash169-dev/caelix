@@ -1,5 +1,20 @@
 # Changelog
 
+## Caelix 1.0.0 Stable (final release)
+The first release marked stable. It follows 3.16.0 (the numbering starts again) and contains everything below.
+No further releases are planned.
+
+## 3.16.0
+- `pixels` opens its own window on Android through Termux:GUI (`pip install termuxgui`), else the browser.
+
+## 3.15.0
+- `pixels` opens its own window on a Linux desktop: GTK (WebKit) if installed, else a Chromium app window, else the browser.
+
+## 3.14.0
+- `use pixels`: GUIs in the browser (text, buttons, inputs, checkbox, slider, select, canvas, rows, timers). See
+  `docs/PIXELS.md` and `examples/pixels_demo.clx`.
+- `network.accept` flushes printed output before it waits.
+
 ## 3.13.0
 - `caelix` is built with link-time optimisation (not `libcaelix.a`). With gcc on x86-64, function-heavy programs run about
   10-25% faster on the VM and in native builds. `make LTO=0` (or `CAELIX_LTO=0` for pip) turns it off.

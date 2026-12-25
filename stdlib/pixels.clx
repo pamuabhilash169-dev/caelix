@@ -1,0 +1,359 @@
+// pixels: small GUIs for Caelix. A window of their own on a desktop and, with Termux:GUI, on Android. No Caelix packages needed.
+//
+//   use pixels
+//   name = pixels.input("Your name")
+//   out = pixels.text("")
+//   function greet()
+//     out.value = "Hello {name.value}"
+//   pixels.button("Greet", greet)
+//   pixels.show()
+use core
+use json
+use math
+use network
+use system
+
+widgets = []        // what is on the page, top to bottom
+by_id = {}
+timers = []
+next_id = 0
+message = ""        // shown once as a popup
+problem = ""        // the last error of a handler
+running = false
+
+class Widget
+  id = 0
+  kind = ""
+  label = ""
+  value = ""
+  on = null         // function to call: on Enter / change; canvas: function(x, y)
+  options = []
+  min = 0
+  max = 100
+  width = 0
+  height = 0
+  items = []
+  ops = []          // canvas drawing
+
+  // ---- drawing (canvas only); colours are any CSS colour: "red", "#09f"
+  function clear()
+    self.ops = []
+  function rect(x, y, w, h, colour)
+    add(self.ops, ["rect", x, y, w, h, colour])
+  function circle(x, y, radius, colour)
+    add(self.ops, ["circle", x, y, radius, colour])
+  function line(x1, y1, x2, y2, colour)
+    add(self.ops, ["line", x1, y1, x2, y2, colour])
+  function write(x, y, words, size, colour)
+    add(self.ops, ["write", x, y, string(words), size, colour])
+
+function new_widget(kind, label, value)
+  w = Widget()
+  next_id += 1
+  w.id = next_id
+  w.kind = kind
+  w.label = label
+  w.value = value
+  by_id["{w.id}"] = w
+  add(widgets, w)
+  give w
+
+// ---- the widgets ----
+function title(words)
+  give new_widget("title", "", words)
+function text(words)
+  give new_widget("text", "", words)
+function button(label, action)
+  w = new_widget("button", label, "")
+  w.on = action
+  give w
+function input(label)
+  give new_widget("input", label, "")
+function password(label)
+  give new_widget("password", label, "")
+function number_box(label)
+  give new_widget("number", label, 0)
+function checkbox(label)
+  give new_widget("checkbox", label, false)
+function slider(label, low, high)
+  w = new_widget("slider", label, low)
+  w.min = low
+  w.max = high
+  give w
+function select(label, options)
+  w = new_widget("select", label, "")
+  w.options = options
+  if length(options) > 0
+    w.value = options[0]
+  give w
+function canvas(width, height)
+  w = new_widget("canvas", "", "")
+  w.width = width
+  w.height = height
+  give w
+
+// puts widgets side by side:  pixels.row([pixels.button("-", less), pixels.button("+", more)])
+function row(items)
+  for item in items
+    keep = []
+    for w in widgets
+      if w.id != item.id
+        add(keep, w)
+    widgets = keep
+  r = new_widget("row", "", "")
+  r.items = items
+  give r
+
+// ---- actions ----
+function every(seconds, action)
+  next_id += 1
+  add(timers, {"id": next_id, "ms": math.floor(seconds * 1000), "on": action})
+function alert(words)
+  message = string(words)
+function quit()
+  running = false
+
+// ---- the server ----
+function describe(w)
+  items = []
+  for item in w.items
+    add(items, describe(item))
+  give {"id": w.id, "kind": w.kind, "label": w.label, "value": w.value, "options": w.options, "min": w.min, "max": w.max, "width": w.width, "height": w.height, "items": items, "ops": w.ops}
+
+function state()
+  list = []
+  for w in widgets
+    add(list, describe(w))
+  ticking = []
+  for t in timers
+    add(ticking, {"id": t["id"], "ms": t["ms"]})
+  s = {"widgets": list, "timers": ticking, "alert": message, "error": problem}
+  message = ""
+  give json.stringify(s)
+
+function handle(event)
+  values = event["values"]
+  for key in values
+    if has(by_id, key)
+      by_id[key].value = values[key]
+  key = string(event["id"])
+  action = null
+  args = []
+  if has(by_id, key)
+    w = by_id[key]
+    action = w.on
+    if w.kind == "canvas"
+      args = event["args"]
+  else
+    for t in timers
+      if t["id"] == event["id"]
+        action = t["on"]
+  if action == null
+    give null
+  try
+    if length(args) == 2
+      action(args[0], args[1])
+    else
+      action()
+    problem = ""
+  catch e
+    problem = "Error: {e}"
+    say problem
+
+function reply(conn, status, kind, body)
+  size = length(core.bytes(body))
+  network.send(conn, "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" + body)
+
+function serve(conn, secret)
+  network.timeout(conn, 3)
+  first = network.recv_line(conn)
+  if first == null
+    give null
+  parts = core.split(core.trim(first), " ")
+  if length(parts) < 2
+    give null
+  size = 0
+  forever
+    line = network.recv_line(conn)
+    if line == null
+      stop
+    line = core.lower(core.trim(line))
+    if line == ""
+      stop
+    if core.starts_with(line, "content-length:")
+      size = number(core.trim(core.split(line, ":")[1]))
+  if size > 1000000
+    give reply(conn, "413 Too Large", "text/plain", "too large")
+  body = ""
+  got = 0
+  while got < size
+    piece = network.recv(conn, size - got)
+    if piece == null or piece == ""
+      stop
+    body += piece
+    got += length(core.bytes(piece))
+  // the secret in the address keeps other apps and web pages from driving the program
+  if parts[0] == "GET" and parts[1] == "/{secret}/"
+    reply(conn, "200 OK", "text/html", PAGE)
+  elif parts[0] == "POST" and parts[1] == "/{secret}/event"
+    handle(json.parse(body))
+    reply(conn, "200 OK", "application/json", state())
+  elif parts[0] == "POST" and parts[1] == "/{secret}/quit"
+    running = false
+    reply(conn, "200 OK", "text/plain", "bye")
+  else
+    reply(conn, "404 Not Found", "text/plain", "not found")
+
+// ---- the window ----
+// a real GTK window (needs python3-gi and WebKit2GTK, as most Linux desktops have); closing it ends the program
+GTK_WINDOW = core.join([
+  'import sys, urllib.request, gi',
+  'gi.require_version("Gtk", "3.0")',
+  'try:',
+  '    gi.require_version("WebKit2", "4.1")',
+  'except ValueError:',
+  '    gi.require_version("WebKit2", "4.0")',
+  'from gi.repository import Gtk, WebKit2',
+  'if len(sys.argv) < 2:',
+  '    sys.exit(0)',
+  'window = Gtk.Window(title="Pixels")',
+  'window.set_default_size(460, 720)',
+  'view = WebKit2.WebView()',
+  'view.load_uri(sys.argv[1])',
+  'view.connect("notify::title", lambda *a: window.set_title(view.get_title() or "Pixels"))',
+  'window.add(view)',
+  'window.connect("destroy", Gtk.main_quit)',
+  'window.show_all()',
+  'Gtk.main()',
+  'urllib.request.build_opener(urllib.request.ProxyHandler(\{\})).open(sys.argv[1] + "quit", b"", 5)'
+], "\n")
+
+// Android: a window of its own through the Termux:GUI app (pip install termuxgui); closing it ends the program
+TERMUX_WINDOW = core.join([
+  'import sys, subprocess, urllib.request',
+  'import termuxgui as tg',
+  'with tg.Connection() as c:',
+  '    if len(sys.argv) < 2:',
+  '        sys.exit(0)',
+  '    url = sys.argv[1]',
+  '    activity = tg.Activity(c)',
+  '    view = tg.WebView(activity)',
+  '    view.allowjavascript(True)',
+  '    view.loaduri(url)',
+  '    for event in c.events():',
+  '        if event.type == tg.Event.webviewError:',
+  '            print("the window could not load the page:", event.value)',
+  '            activity.finish()',
+  '            subprocess.run(["termux-open-url", url])',
+  '            sys.exit(1)',
+  '        if event.type == tg.Event.destroy and event.value.get("finishing"):',
+  '            break',
+  'urllib.request.build_opener(urllib.request.ProxyHandler(\{\})).open(url + "quit", b"", 5)'
+], "\n")
+
+function succeeds(command)
+  give system.run(command + " >/dev/null 2>&1")["code"] == 0
+
+function background(command)
+  system.run("(" + command + ") >/dev/null 2>&1 &")
+
+// A native window on a desktop, else a Chromium window without tabs or address bar, else the normal browser
+// (on Android: Termux:GUI if set up, else the browser). PIXELS_WINDOW=gui, gtk, app or browser picks one.
+function open_window(address)
+  want = system.getenv("PIXELS_WINDOW")
+  desktop = system.getenv("DISPLAY") != null or system.getenv("WAYLAND_DISPLAY") != null
+  if succeeds("command -v termux-open-url")
+    if want == null or want == "gui"
+      if succeeds("timeout 15 python3 -c '" + TERMUX_WINDOW + "'")
+        system.run("python3 -c '" + TERMUX_WINDOW + "' '{address}' > \"$\{TMPDIR:-/tmp}/pixels-window.log\" 2>&1 &")
+        give "termux-gui"
+      say "pixels: no own window (install the Termux:GUI app and: pip install termuxgui); using the browser"
+    if want == null or want == "gui"
+      background("termux-open-url '{address}'")
+      give "browser"
+  if (desktop and want == null) or want == "gtk"
+    if succeeds("python3 -c '" + GTK_WINDOW + "'")
+      background("python3 -c '" + GTK_WINDOW + "' '{address}'")
+      give "gtk"
+  if (desktop and want == null) or want == "app"
+    for browser in ["chromium", "chromium-browser", "google-chrome", "microsoft-edge", "brave-browser"]
+      if succeeds("command -v " + browser)
+        // its own profile keeps the process alive until the window is closed; then the program is told to stop
+        stop_it = "python3 -c 'import urllib.request as u; u.build_opener(u.ProxyHandler(\{\})).open(\"{address}quit\", b\"\", 5)' || curl -s --noproxy '*' -X POST '{address}quit'"
+        background("d=$(mktemp -d); t=$(date +%s); " + browser + " --user-data-dir=\"$d\" --no-first-run --no-default-browser-check --window-size=460,720 --app='{address}'; rm -rf \"$d\"; if [ $(($(date +%s) - t)) -lt 3 ]; then xdg-open '{address}'; else " + stop_it + "; fi")
+        give "app"
+  background("command -v termux-open-url >/dev/null && termux-open-url '{address}' || xdg-open '{address}'")
+  give "browser"
+
+// opens the window and waits for events until pixels.quit() or Ctrl-C
+function show()
+  port = 0
+  if system.getenv("PIXELS_PORT") != null
+    port = number(system.getenv("PIXELS_PORT"))
+  server = network.listen(port, "127.0.0.1")
+  secret = core.trim(system.run("od -An -N12 -tx1 /dev/urandom | tr -d ' '")["output"])
+  if system.getenv("PIXELS_SECRET") != null       // for tests
+    secret = system.getenv("PIXELS_SECRET")
+  if length(secret) < 4
+    fail "pixels: cannot make a random address"
+  address = "http://127.0.0.1:{network.port(server)}/{secret}/"
+  say "pixels: open {address}   (Ctrl-C to stop)"
+  if system.getenv("PIXELS_NO_OPEN") == null
+    say "pixels: window: {open_window(address)}"
+  running = true
+  while running
+    conn = network.accept(server)
+    try
+      serve(conn, secret)
+    catch e
+      say "pixels: {e}"           // a dropped or idle connection must not end the program
+    finally
+      network.close(conn)
+  network.close(server)
+
+PAGE = core.join([
+  '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>',
+  'body\{font:17px system-ui,sans-serif;margin:0;padding:16px;background:#f6f6f8;color:#16161a\}',
+  '#app\{max-width:520px;margin:auto;display:flex;flex-direction:column;gap:12px\}',
+  'h1\{font-size:24px;margin:4px 0\}label\{display:flex;flex-direction:column;gap:4px\}',
+  'label.check\{flex-direction:row;align-items:center;gap:8px\}',
+  'input,select,button\{font:inherit;padding:10px;border-radius:10px;border:1px solid #bbb;background:#fff;color:inherit\}',
+  'button\{background:#4f46e5;border:0;color:#fff;font-weight:600\}',
+  '.row\{display:flex;gap:8px;flex-wrap:wrap\}.row>*\{flex:1\}',
+  'canvas\{background:#fff;border-radius:10px;max-width:100%;align-self:center;touch-action:manipulation\}',
+  '.error\{color:#b00020;white-space:pre-wrap\}',
+  '@media(prefers-color-scheme:dark)\{body\{background:#121216;color:#eee\}input,select,canvas\{background:#1e1e24;border-color:#444\}\}',
+  '</style></head><body><div id="app"></div><div id="err" class="error"></div><script>',
+  'const app=document.getElementById(\'app\'),els=\{\},timers=\{\};let busy=Promise.resolve(),shown=\'\';',
+  'const make=(tag,cls)=>\{const e=document.createElement(tag);if(cls)e.className=cls;return e\};',
+  'function values()\{const v=\{\};for(const id in els)\{const e=els[id].input;if(e)v[id]=e.type==\'checkbox\'?e.checked:(e.type==\'range\'||e.type==\'number\')?Number(e.value):e.value\}return v\}',
+  'function send(id,args)\{busy=busy.then(async()=>\{const sent=values();try\{const r=await fetch(location.pathname+\'event\',\{method:\'POST\',body:JSON.stringify(\{id:id,args:args,values:sent\})\});draw(await r.json(),sent)\}catch(e)\{document.getElementById(\'err\').textContent=\'The program has stopped.\'\}\})\}',
+  'function build(w)\{let box,input;const k=w.kind;',
+  'if(k==\'title\')\{box=make(\'h1\')\}else if(k==\'text\')\{box=make(\'div\')\}',
+  'else if(k==\'button\')\{box=make(\'button\');box.onclick=()=>send(w.id,[])\}',
+  'else if(k==\'row\')\{box=make(\'div\',\'row\')\}',
+  'else if(k==\'canvas\')\{box=make(\'canvas\');box.width=w.width;box.height=w.height;box.onclick=ev=>\{const r=box.getBoundingClientRect();send(w.id,[Math.round((ev.clientX-r.left)*box.width/r.width),Math.round((ev.clientY-r.top)*box.height/r.height)])\}\}',
+  'else\{box=make(\'label\',k==\'checkbox\'?\'check\':\'\');const name=make(\'span\');name.textContent=w.label;',
+  'if(k==\'select\')\{input=make(\'select\');for(const o of w.options)\{const p=make(\'option\');p.textContent=o;p.value=o;input.appendChild(p)\}\}',
+  'else\{input=make(\'input\');input.type=\{input:\'text\',number:\'number\',password:\'password\',checkbox:\'checkbox\',slider:\'range\'\}[k];if(k==\'slider\')\{input.min=w.min;input.max=w.max\}\}',
+  'if(k==\'checkbox\')box.append(input,name);else box.append(name,input);',
+  'input.onchange=()=>send(w.id,[]);if(input.type==\'text\'||input.type==\'password\'||input.type==\'number\')\{input.onchange=null;input.onkeydown=ev=>\{if(ev.key==\'Enter\')send(w.id,[])\}\}\}',
+  'return \{box:box,input:input,name:k\}\}',
+  'function paint(c,ops)\{const g=c.getContext(\'2d\');g.clearRect(0,0,c.width,c.height);for(const o of ops)\{g.fillStyle=g.strokeStyle=o[o.length-1];',
+  'if(o[0]==\'rect\')g.fillRect(o[1],o[2],o[3],o[4]);else if(o[0]==\'circle\')\{g.beginPath();g.arc(o[1],o[2],o[3],0,7);g.fill()\}',
+  'else if(o[0]==\'line\')\{g.lineWidth=2;g.beginPath();g.moveTo(o[1],o[2]);g.lineTo(o[3],o[4]);g.stroke()\}else\{g.font=o[4]+\'px system-ui\';g.fillText(o[3],o[1],o[2])\}\}\}',
+  'function put(w,parent,sent)\{let e=els[w.id];const fresh=!e;if(fresh)e=els[w.id]=build(w);parent.appendChild(e.box);',
+  'if(w.kind==\'title\')\{e.box.textContent=w.value;document.title=w.value\}else if(w.kind==\'text\')e.box.textContent=w.value;',
+  'else if(w.kind==\'button\')e.box.textContent=w.label;else if(w.kind==\'canvas\')paint(e.box,w.ops);',
+  'else if(w.kind==\'row\')\{for(const c of w.items)put(c,e.box,sent)\}',
+  'else if(fresh||sent[w.id]!==w.value)\{if(w.kind==\'checkbox\')e.input.checked=!!w.value;else e.input.value=w.value\}\}',
+  'function draw(s,sent)\{const focus=document.activeElement;const list=JSON.stringify(s.widgets.map(w=>w.id));',
+  'if(list!=shown)\{shown=list;app.replaceChildren()\}',
+  'for(const w of s.widgets)\{const e=els[w.id];put(w,e&&e.box.parentNode?e.box.parentNode:app,sent)\}',
+  'if(focus&&focus!=document.activeElement)focus.focus();',
+  'document.getElementById(\'err\').textContent=s.error;',
+  'for(const t of s.timers)if(!timers[t.id])\{let waiting=false;timers[t.id]=setInterval(()=>\{if(waiting)return;waiting=true;send(t.id,[]);busy.then(()=>waiting=false)\},t.ms)\}',
+  'if(s.alert)setTimeout(()=>alert(s.alert),30)\}',
+  'send(0,[]);',
+  '</script></body></html>'
+], "\n")

@@ -4,7 +4,7 @@
 // Note: `{` in a C string literal is written \{ so that Caelix does not interpolate it.
 use core
 
-VERSION = "3.13.0"      // must match CAELIX_VERSION in include/caelix.h
+VERSION = "1.0.0"      // must match CAELIX_VERSION in include/caelix.h
 BS = core.chr(92)
 DQ = core.chr(34)
 DIGITS = "0123456789abcdef"

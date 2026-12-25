@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <setjmp.h>
 
-#define CAELIX_VERSION "3.13.0"
+#define CAELIX_VERSION "1.0.0"
 
 /* ---------------------------------------------------------------- memory.c */
 void *vy_malloc(size_t n);

@@ -18,6 +18,7 @@ compiler/parser.clx
 examples/fizzbuzz.clx
 examples/game.clx
 examples/hello.clx
+examples/pixels_demo.clx
 examples/showcase.clx
 examples/todo.clx
 include/caelix.h
@@ -47,6 +48,7 @@ src/runtime.c
 src/runtime_glue.c
 src/sysutil.c
 src/vm.c
+stdlib/pixels.clx
 stdlib/util.clx
 tests/ast/sample.ast
 tests/ast/sample.clx
@@ -198,6 +200,7 @@ tests/native_test.sh
 tests/network_test.sh
 tests/parser_test.sh
 tests/pip_test.sh
+tests/pixels_test.sh
 tests/portability_test.sh
 tests/pty_driver.py
 tests/pty_test.sh
